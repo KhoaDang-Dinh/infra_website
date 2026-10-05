@@ -16,13 +16,13 @@ resource "aws_security_group" "alb" {
     from_port       = 30080
     to_port         = 30080
     protocol        = "tcp"
-    security_groups = [aws_security_group.nodes.id]
+    security_groups = [aws_eks_cluster.this.vpc_config[0].cluster_security_group_id]
   }
 }
 
 resource "aws_security_group_rule" "nodes_from_alb" {
   type                     = "ingress"
-  security_group_id        = aws_security_group.nodes.id
+  security_group_id        = aws_eks_cluster.this.vpc_config[0].cluster_security_group_id
   source_security_group_id = aws_security_group.alb.id
   from_port                = 30080
   to_port                  = 30080

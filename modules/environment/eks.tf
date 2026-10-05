@@ -5,9 +5,7 @@ resource "aws_iam_role" "eks_cluster" {
     Version = "2012-10-17"
     Statement = [{
       Effect = "Allow"
-      Principal = {
-        Service = "eks.amazonaws.com"
-      }
+      Principal = { Service = "eks.amazonaws.com" }
       Action = "sts:AssumeRole"
     }]
   })
@@ -25,9 +23,7 @@ resource "aws_iam_role" "eks_nodes" {
     Version = "2012-10-17"
     Statement = [{
       Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
-      }
+      Principal = { Service = "ec2.amazonaws.com" }
       Action = "sts:AssumeRole"
     }]
   })
@@ -48,36 +44,8 @@ resource "aws_iam_role_policy_attachment" "eks_nodes_cni" {
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
 }
 
-resource "aws_security_group" "nodes" {
-  name        = "${local.name}-eks-nodes"
-  description = "Axoview EKS managed node group"
-  vpc_id      = aws_vpc.this.id
-
-  ingress {
-    description = "Node-to-node"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    self        = true
-  }
-
-  egress {
-    description = "Outbound"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = {
-    Name = "${local.name}-eks-nodes"
-  }
-}
-
 resource "aws_launch_template" "nodes" {
   name_prefix = "${local.name}-nodes-"
-
-  vpc_security_group_ids = [aws_security_group.nodes.id]
 
   metadata_options {
     http_endpoint               = "enabled"
@@ -87,7 +55,6 @@ resource "aws_launch_template" "nodes" {
 
   tag_specifications {
     resource_type = "instance"
-
     tags = {
       Name = "${local.name}-eks-node"
     }
@@ -181,13 +148,8 @@ resource "aws_iam_role" "cloudwatch_observability" {
     Version = "2012-10-17"
     Statement = [{
       Effect = "Allow"
-      Principal = {
-        Service = "pods.eks.amazonaws.com"
-      }
-      Action = [
-        "sts:AssumeRole",
-        "sts:TagSession"
-      ]
+      Principal = { Service = "pods.eks.amazonaws.com" }
+      Action = ["sts:AssumeRole", "sts:TagSession"]
     }]
   })
 }
