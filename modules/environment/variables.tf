@@ -70,29 +70,29 @@ variable "node_max_size" {
 }
 
 variable "artifact_bucket_name" {
-  description = "Shared immutable artifact bucket created by bootstrap."
-  type        = string
+  type = string
 }
 
 variable "ecr_repository_name" {
-  description = "Shared immutable Axoview backend ECR repository."
-  type        = string
+  type = string
 }
 
 variable "release_sha" {
-  description = "Immutable Axoview Git SHA promoted into this environment."
-  type        = string
-  default     = ""
+  type    = string
+  default = ""
 }
 
 variable "kubernetes_version" {
-  description = "EKS Kubernetes minor version. Keep explicit and upgrade intentionally."
-  type        = string
-  default     = "1.34"
+  type    = string
+  default = "1.34"
 }
 
 variable "nat_gateway_enabled" {
-  description = "Create one NAT gateway for private-node egress. Set false only if all required endpoints are supplied separately."
-  type        = bool
-  default     = true
+  type    = bool
+  default = true
+}
+
+variable "deployment_role_arn" {
+  description = "Branch-scoped GitHub role granted EKS admin access."
+  type        = string
 }
