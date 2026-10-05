@@ -21,7 +21,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
 
       - name: Terraform format
-        run: terraform fmt -check -recursive
+        run: terraform fmt -check -diff -recursive
 
       - name: Validate bootstrap
         working-directory: bootstrap/artifacts
