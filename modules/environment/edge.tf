@@ -1,3 +1,52 @@
+resource "aws_wafv2_ip_set" "viewer" {
+  count    = length(var.viewer_allowed_ipv4_cidrs) > 0 ? 1 : 0
+  provider = aws.us_east_1
+
+  name               = "${local.name}-viewers"
+  scope              = "CLOUDFRONT"
+  ip_address_version = "IPV4"
+  addresses          = var.viewer_allowed_ipv4_cidrs
+}
+
+resource "aws_wafv2_web_acl" "viewer" {
+  count    = length(var.viewer_allowed_ipv4_cidrs) > 0 ? 1 : 0
+  provider = aws.us_east_1
+
+  name  = "${local.name}-viewer-access"
+  scope = "CLOUDFRONT"
+
+  default_action {
+    block {}
+  }
+
+  rule {
+    name     = "allow-approved-ipv4"
+    priority = 1
+
+    action {
+      allow {}
+    }
+
+    statement {
+      ip_set_reference_statement {
+        arn = aws_wafv2_ip_set.viewer[0].arn
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.name}-allow-approved-ipv4"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "${local.name}-viewer-access"
+    sampled_requests_enabled   = true
+  }
+}
+
 resource "aws_security_group" "alb" {
   name        = "${local.name}-alb"
   description = "CloudFront-facing Axoview ALB"
@@ -191,6 +240,7 @@ resource "aws_acm_certificate_validation" "viewer" {
 }
 
 resource "aws_cloudfront_distribution" "this" {
+  web_acl_id = length(var.viewer_allowed_ipv4_cidrs) > 0 ? aws_wafv2_web_acl.viewer[0].arn : null
   enabled             = true
   is_ipv6_enabled     = true
   comment             = local.name

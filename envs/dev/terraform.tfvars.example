@@ -5,3 +5,6 @@ ecr_repository_name  = "axoview-backend"
 
 # Set only when promoting an immutable application release.
 release_sha = ""
+
+# Required: public egress IPv4 CIDRs for developers/testers.
+dev_allowed_ipv4_cidrs = ["203.0.113.10/32"]

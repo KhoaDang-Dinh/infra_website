@@ -35,6 +35,7 @@ jobs:
       TF_VAR_root_domain: ${{ vars.ROOT_DOMAIN }}
       TF_VAR_artifact_bucket_name: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
       TF_VAR_ecr_repository_name: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
+      TF_VAR_dev_allowed_ipv4_cidrs: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
 
     steps:
       - name: Enforce branch and production confirmation

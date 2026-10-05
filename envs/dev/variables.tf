@@ -27,3 +27,13 @@ variable "kubernetes_version" {
   type    = string
   default = "1.36"
 }
+
+variable "dev_allowed_ipv4_cidrs" {
+  description = "Developer/public egress IPv4 CIDRs allowed to reach dev CloudFront."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.dev_allowed_ipv4_cidrs) > 0
+    error_message = "dev_allowed_ipv4_cidrs must contain at least one CIDR so dev is not publicly exposed."
+  }
+}

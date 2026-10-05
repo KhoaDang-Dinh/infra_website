@@ -96,3 +96,9 @@ variable "deployment_role_arn" {
   description = "Branch-scoped GitHub role granted EKS admin access."
   type        = string
 }
+
+variable "viewer_allowed_ipv4_cidrs" {
+  description = "Optional CloudFront viewer IPv4 allowlist. When non-empty, all other viewers are blocked by WAF."
+  type        = list(string)
+  default     = []
+}
