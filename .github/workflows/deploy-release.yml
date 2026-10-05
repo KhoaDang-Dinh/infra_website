@@ -193,6 +193,33 @@ jobs:
           echo "::error::public API smoke test failed"
           exit 1
 
+      - name: Record successful promotion
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          TARGET: ${{ inputs.target }}
+        shell: bash
+        run: |
+          jq -n \
+            --arg release "$RELEASE_SHA" \
+            --arg environment "$TARGET" \
+            --arg infraSha "$GITHUB_SHA" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg deployedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{
+              releaseSha: $release,
+              environment: $environment,
+              infrastructureSha: $infraSha,
+              workflowRunId: $runId,
+              deployedAt: $deployedAt
+            }' > /tmp/promotion.json
+
+          aws s3 cp \
+            /tmp/promotion.json \
+            "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/promotions/$TARGET.json" \
+            --content-type application/json \
+            --cache-control no-store \
+            --only-show-errors
+
       - name: Deployment summary
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
