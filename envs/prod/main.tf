@@ -34,6 +34,6 @@ module "environment" {
   release_sha          = var.release_sha
   kubernetes_version   = var.kubernetes_version
 
-  nat_gateway_enabled         = true
+  nat_gateway_enabled       = true
   viewer_allowed_ipv4_cidrs = []
 }

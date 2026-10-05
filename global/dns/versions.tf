@@ -16,10 +16,10 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project    = "axoview"
+      Project     = "axoview"
       Environment = "global"
-      ManagedBy  = "terraform"
-      Repository = "KhoaDang-Dinh/infra_website"
+      ManagedBy   = "terraform"
+      Repository  = "KhoaDang-Dinh/infra_website"
     }
   }
 }

@@ -6,7 +6,7 @@ resource "aws_iam_role" "eks_cluster" {
     Statement = [{
       Effect = "Allow"
       Principal = { Service = "eks.amazonaws.com" }
-      Action = "sts:AssumeRole"
+      Action    = "sts:AssumeRole"
     }]
   })
 }
@@ -149,7 +149,7 @@ resource "aws_iam_role" "cloudwatch_observability" {
     Statement = [{
       Effect = "Allow"
       Principal = { Service = "pods.eks.amazonaws.com" }
-      Action = ["sts:AssumeRole", "sts:TagSession"]
+      Action    = ["sts:AssumeRole", "sts:TagSession"]
     }]
   })
 }

@@ -240,7 +240,7 @@ resource "aws_acm_certificate_validation" "viewer" {
 }
 
 resource "aws_cloudfront_distribution" "this" {
-  web_acl_id = length(var.viewer_allowed_ipv4_cidrs) > 0 ? aws_wafv2_web_acl.viewer[0].arn : null
+  web_acl_id          = length(var.viewer_allowed_ipv4_cidrs) > 0 ? aws_wafv2_web_acl.viewer[0].arn : null
   enabled             = true
   is_ipv6_enabled     = true
   comment             = local.name
