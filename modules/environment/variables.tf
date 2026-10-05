@@ -84,7 +84,7 @@ variable "release_sha" {
 
 variable "kubernetes_version" {
   type    = string
-  default = "1.34"
+  default = "1.36"
 }
 
 variable "nat_gateway_enabled" {
