@@ -1,0 +1,42 @@
+terraform {
+  required_version = ">= 1.6.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 6.59, < 7.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+}
+
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+}
+
+module "edge" {
+  source = "../../../modules/edge"
+
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  name              = "axoview"
+  environment       = "prod"
+  public_domain     = var.root_domain
+  route53_zone_id   = var.route53_zone_id
+  api_origin_domain = "origin.${var.root_domain}"
+}
+
+output "edge" {
+  value = {
+    frontend_bucket_name       = module.edge.frontend_bucket_name
+    cloudfront_distribution_id = module.edge.cloudfront_distribution_id
+    cloudfront_domain_name     = module.edge.cloudfront_domain_name
+  }
+}
