@@ -1,0 +1,6 @@
+aws_region = "ap-southeast-1"
+
+# If token.actions.githubusercontent.com already exists in this AWS account,
+# provide its ARN here instead of creating a duplicate provider:
+#
+# github_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"

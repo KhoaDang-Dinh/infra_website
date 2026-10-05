@@ -1,0 +1,33 @@
+name: Terraform check
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths:
+      - "**/*.tf"
+      - ".github/workflows/terraform-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init without backend
+        working-directory: bootstrap/artifacts
+        run: terraform init -backend=false
+
+      - name: Terraform validate
+        working-directory: bootstrap/artifacts
+        run: terraform validate

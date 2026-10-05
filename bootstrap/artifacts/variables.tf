@@ -1,0 +1,22 @@
+variable "aws_region" {
+  description = "AWS region for the artifact bucket and ECR repository."
+  type        = string
+}
+
+variable "project_name" {
+  description = "Short project name used in AWS resource names."
+  type        = string
+  default     = "axoview"
+}
+
+variable "github_repository" {
+  description = "GitHub repository allowed to publish artifacts."
+  type        = string
+  default     = "KhoaDang-Dinh/infra_website"
+}
+
+variable "github_oidc_provider_arn" {
+  description = "Existing GitHub OIDC provider ARN. Leave null to let this stack create token.actions.githubusercontent.com."
+  type        = string
+  default     = null
+}
