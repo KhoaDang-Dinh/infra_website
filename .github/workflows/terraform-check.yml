@@ -8,26 +8,44 @@ on:
     paths:
       - "**/*.tf"
       - ".github/workflows/terraform-check.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform format
+        run: terraform fmt -check -recursive
+
   validate:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        root:
+          - bootstrap/state
+          - bootstrap/artifacts
+          - environments/dev/platform
+          - environments/dev/origin
+          - environments/dev/edge
+          - environments/prod/platform
+          - environments/prod/origin
+          - environments/prod/edge
 
     steps:
       - uses: actions/checkout@v4
 
       - uses: hashicorp/setup-terraform@v3
 
-      - name: Terraform format
-        run: terraform fmt -check -recursive
-
       - name: Terraform init without backend
-        working-directory: bootstrap/artifacts
+        working-directory: ${{ matrix.root }}
         run: terraform init -backend=false
 
       - name: Terraform validate
-        working-directory: bootstrap/artifacts
+        working-directory: ${{ matrix.root }}
         run: terraform validate
