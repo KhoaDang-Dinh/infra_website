@@ -16,7 +16,8 @@ module "environment" {
   aws_region   = var.aws_region
   domain_name  = "dev.${var.root_domain}"
 
-  route53_zone_id = data.aws_route53_zone.root.zone_id
+  route53_zone_id    = data.aws_route53_zone.root.zone_id
+  deployment_role_arn = var.deployment_role_arn
 
   vpc_cidr             = "10.40.0.0/16"
   public_subnet_cidrs  = ["10.40.0.0/24", "10.40.1.0/24"]

@@ -14,6 +14,10 @@ variable "ecr_repository_name" {
   type = string
 }
 
+variable "deployment_role_arn" {
+  type = string
+}
+
 variable "release_sha" {
   type    = string
   default = ""
