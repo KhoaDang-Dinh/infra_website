@@ -1,5 +1,6 @@
 locals {
   artifact_bucket_name = "${var.project_name}-artifacts-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
+  state_bucket_name    = "${var.project_name}-terraform-state-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
   ecr_repository_name  = "${var.project_name}-backend"
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
@@ -53,6 +54,37 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
   depends_on = [aws_s3_bucket_versioning.artifacts]
 }
 
+resource "aws_s3_bucket" "terraform_state" {
+  bucket = local.state_bucket_name
+}
+
+resource "aws_s3_bucket_public_access_block" "terraform_state" {
+  bucket = aws_s3_bucket.terraform_state.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "terraform_state" {
+  bucket = aws_s3_bucket.terraform_state.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "terraform_state" {
+  bucket = aws_s3_bucket.terraform_state.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
 resource "aws_ecr_repository" "backend" {
   name                 = local.ecr_repository_name
   image_tag_mutability = "IMMUTABLE"
@@ -77,7 +109,7 @@ resource "aws_iam_openid_connect_provider" "github" {
   ]
 }
 
-data "aws_iam_policy_document" "github_deploy_trust" {
+data "aws_iam_policy_document" "github_artifact_trust" {
   statement {
     sid     = "GitHubActions"
     effect  = "Allow"
@@ -107,7 +139,7 @@ data "aws_iam_policy_document" "github_deploy_trust" {
 
 resource "aws_iam_role" "artifact_publisher" {
   name               = "${var.project_name}-github-artifact-publisher"
-  assume_role_policy = data.aws_iam_policy_document.github_deploy_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_artifact_trust.json
 }
 
 data "aws_iam_policy_document" "artifact_publisher" {
@@ -159,4 +191,176 @@ resource "aws_iam_role_policy" "artifact_publisher" {
   name   = "${var.project_name}-artifact-publisher"
   role   = aws_iam_role.artifact_publisher.id
   policy = data.aws_iam_policy_document.artifact_publisher.json
+}
+
+data "aws_iam_policy_document" "github_dev_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_provider_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:ref:refs/heads/dev"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "github_prod_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_provider_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+    }
+  }
+}
+
+resource "aws_iam_role" "terraform_dev" {
+  name               = "${var.project_name}-github-terraform-dev"
+  assume_role_policy = data.aws_iam_policy_document.github_dev_trust.json
+}
+
+resource "aws_iam_role" "terraform_prod" {
+  name               = "${var.project_name}-github-terraform-prod"
+  assume_role_policy = data.aws_iam_policy_document.github_prod_trust.json
+}
+
+resource "aws_iam_role_policy_attachment" "terraform_dev_power_user" {
+  role       = aws_iam_role.terraform_dev.name
+  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+}
+
+resource "aws_iam_role_policy_attachment" "terraform_prod_power_user" {
+  role       = aws_iam_role.terraform_prod.name
+  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+}
+
+data "aws_iam_policy_document" "terraform_iam_management" {
+  statement {
+    sid    = "ManageProjectRoles"
+    effect = "Allow"
+    actions = [
+      "iam:AttachRolePolicy",
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:DeleteRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRolePolicies",
+      "iam:PassRole",
+      "iam:PutRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+    ]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-*"]
+  }
+
+  statement {
+    sid       = "CreateRequiredServiceLinkedRoles"
+    effect    = "Allow"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "terraform_dev_iam" {
+  name   = "${var.project_name}-terraform-iam"
+  role   = aws_iam_role.terraform_dev.id
+  policy = data.aws_iam_policy_document.terraform_iam_management.json
+}
+
+resource "aws_iam_role_policy" "terraform_prod_iam" {
+  name   = "${var.project_name}-terraform-iam"
+  role   = aws_iam_role.terraform_prod.id
+  policy = data.aws_iam_policy_document.terraform_iam_management.json
+}
+
+data "aws_iam_policy_document" "terraform_state_dev" {
+  statement {
+    sid    = "ListStateBucket"
+    effect = "Allow"
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:ListBucket",
+    ]
+    resources = [aws_s3_bucket.terraform_state.arn]
+  }
+
+  statement {
+    sid    = "ManageDevState"
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+    ]
+    resources = ["${aws_s3_bucket.terraform_state.arn}/envs/dev/*"]
+  }
+}
+
+data "aws_iam_policy_document" "terraform_state_prod" {
+  statement {
+    sid    = "ListStateBucket"
+    effect = "Allow"
+    actions = [
+      "s3:GetBucketLocation",
+      "s3:ListBucket",
+    ]
+    resources = [aws_s3_bucket.terraform_state.arn]
+  }
+
+  statement {
+    sid    = "ManageProdAndGlobalState"
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+    ]
+    resources = [
+      "${aws_s3_bucket.terraform_state.arn}/envs/prod/*",
+      "${aws_s3_bucket.terraform_state.arn}/global/*",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "terraform_dev_state" {
+  name   = "${var.project_name}-terraform-state"
+  role   = aws_iam_role.terraform_dev.id
+  policy = data.aws_iam_policy_document.terraform_state_dev.json
+}
+
+resource "aws_iam_role_policy" "terraform_prod_state" {
+  name   = "${var.project_name}-terraform-state"
+  role   = aws_iam_role.terraform_prod.id
+  policy = data.aws_iam_policy_document.terraform_state_prod.json
 }
