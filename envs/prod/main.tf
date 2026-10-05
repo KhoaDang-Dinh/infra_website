@@ -1,0 +1,37 @@
+data "aws_route53_zone" "root" {
+  name         = var.root_domain
+  private_zone = false
+}
+
+module "environment" {
+  source = "../../modules/environment"
+
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  project_name = "axoview"
+  environment  = "prod"
+  aws_region   = var.aws_region
+  domain_name  = var.root_domain
+
+  route53_zone_id = data.aws_route53_zone.root.zone_id
+
+  vpc_cidr             = "10.50.0.0/16"
+  public_subnet_cidrs  = ["10.50.0.0/24", "10.50.1.0/24"]
+  private_subnet_cidrs = ["10.50.10.0/24", "10.50.11.0/24"]
+
+  node_instance_types = ["t3.medium"]
+  node_capacity_type  = "ON_DEMAND"
+  node_min_size       = 2
+  node_desired_size   = 2
+  node_max_size       = 6
+
+  artifact_bucket_name = var.artifact_bucket_name
+  ecr_repository_name  = var.ecr_repository_name
+  release_sha          = var.release_sha
+  kubernetes_version   = var.kubernetes_version
+
+  nat_gateway_enabled = true
+}
