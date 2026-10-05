@@ -70,8 +70,7 @@ resource "aws_ecr_repository" "backend" {
 resource "aws_iam_openid_connect_provider" "github" {
   count = var.github_oidc_provider_arn == null ? 1 : 0
 
-  url = "https://token.actions.githubusercontent.com"
-
+  url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
 }
 
@@ -196,6 +195,8 @@ resource "aws_iam_role" "environment_deployer" {
 }
 
 data "aws_iam_policy_document" "environment_deployer" {
+  for_each = aws_iam_role.environment_deployer
+
   statement {
     sid    = "ReadArtifactBucket"
     effect = "Allow"
@@ -223,10 +224,8 @@ data "aws_iam_policy_document" "environment_deployer" {
       "s3:PutObject",
     ]
     resources = [
-      "arn:aws:s3:::${var.project_name}-dev-frontend-*",
-      "arn:aws:s3:::${var.project_name}-dev-frontend-*/*",
-      "arn:aws:s3:::${var.project_name}-prod-frontend-*",
-      "arn:aws:s3:::${var.project_name}-prod-frontend-*/*",
+      "arn:aws:s3:::${var.project_name}-${each.key}-frontend-*",
+      "arn:aws:s3:::${var.project_name}-${each.key}-frontend-*/*",
     ]
   }
 
@@ -245,8 +244,7 @@ data "aws_iam_policy_document" "environment_deployer" {
       "eks:ListClusters",
     ]
     resources = [
-      "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.project_name}-dev",
-      "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.project_name}-prod",
+      "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.project_name}-${each.key}",
     ]
   }
 
@@ -266,5 +264,5 @@ resource "aws_iam_role_policy" "environment_deployer" {
 
   name   = "${var.project_name}-${each.key}-deploy"
   role   = each.value.id
-  policy = data.aws_iam_policy_document.environment_deployer.json
+  policy = data.aws_iam_policy_document.environment_deployer[each.key].json
 }
