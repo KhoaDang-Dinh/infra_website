@@ -14,11 +14,21 @@ output "ecr_repository_url" {
 }
 
 output "github_artifact_publisher_role_arn" {
-  description = "IAM role assumed by the infra_website GitHub Actions workflow."
+  description = "IAM role assumed by the artifact publishing workflow."
   value       = aws_iam_role.artifact_publisher.arn
 }
 
+output "github_dev_deployer_role_arn" {
+  description = "IAM role assumed only from refs/heads/dev."
+  value       = aws_iam_role.environment_deployer["dev"].arn
+}
+
+output "github_prod_deployer_role_arn" {
+  description = "IAM role assumed only from refs/heads/main."
+  value       = aws_iam_role.environment_deployer["prod"].arn
+}
+
 output "github_oidc_provider_arn" {
-  description = "GitHub Actions OIDC provider used by the publisher role."
+  description = "GitHub Actions OIDC provider used by the publisher/deployer roles."
   value       = local.github_oidc_provider_arn
 }

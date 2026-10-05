@@ -1,0 +1,109 @@
+name: Deploy Axoview release
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployment environment
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      release_sha:
+        description: Immutable Axoview Git SHA already published by the artifact workflow
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: axoview-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce branch/environment promotion
+        shell: bash
+        run: |
+          if [ "${{ inputs.environment }}" = "dev" ] && [ "${GITHUB_REF}" != "refs/heads/dev" ]; then
+            echo "::error::Dev deployment must run from the dev branch."
+            exit 1
+          fi
+          if [ "${{ inputs.environment }}" = "prod" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Prod deployment must run from the main branch."
+            exit 1
+          fi
+
+  deploy:
+    needs: guard
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ARTIFACT_BUCKET: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
+      ECR_REPOSITORY: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      API_ORIGIN_DOMAIN: ${{ vars.API_ORIGIN_DOMAIN }}
+      ALB_CERTIFICATE_ARN: ${{ vars.ALB_CERTIFICATE_ARN }}
+      DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+      DYNAMODB_TABLE: ${{ vars.DYNAMODB_TABLE }}
+      COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+      COGNITO_CLIENT_ID: ${{ vars.COGNITO_CLIENT_ID }}
+      COGNITO_ISSUER: ${{ vars.COGNITO_ISSUER }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Fetch release manifest
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          aws s3 cp             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/release-manifest.json"             release-manifest.json
+          test "$(jq -r .gitSha release-manifest.json)" = "$RELEASE_SHA"
+
+      - name: Promote frontend artifact
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          aws s3 sync             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"             "s3://$FRONTEND_BUCKET/"             --delete             --only-show-errors
+
+          aws cloudfront create-invalidation             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --paths "/" "/app*" "/*.html"
+
+      - name: Resolve immutable backend image
+        id: backend
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        shell: bash
+        run: |
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          DIGEST="$(jq -r .backend.digest release-manifest.json)"
+          IMAGE="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY@$DIGEST"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Render and apply workload
+        env:
+          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
+        shell: bash
+        run: |
+          sed             -e "s|__BACKEND_IMAGE__|$BACKEND_IMAGE|g"             -e "s|__PUBLIC_BASE_URL__|$PUBLIC_BASE_URL|g"             -e "s|__DATA_BUCKET__|$DATA_BUCKET|g"             -e "s|__DYNAMODB_TABLE__|$DYNAMODB_TABLE|g"             -e "s|__COGNITO_USER_POOL_ID__|$COGNITO_USER_POOL_ID|g"             -e "s|__COGNITO_CLIENT_ID__|$COGNITO_CLIENT_ID|g"             -e "s|__COGNITO_ISSUER__|$COGNITO_ISSUER|g"             deploy/k8s/axoview.yaml.tpl | kubectl apply -f -
+
+          sed             -e "s|__API_ORIGIN_DOMAIN__|$API_ORIGIN_DOMAIN|g"             -e "s|__ALB_CERTIFICATE_ARN__|$ALB_CERTIFICATE_ARN|g"             deploy/k8s/ingress.yaml.tpl | kubectl apply -f -
+
+          kubectl -n axoview rollout status deployment/axoview-api --timeout=5m
