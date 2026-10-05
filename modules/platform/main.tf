@@ -18,9 +18,6 @@ module "vpc" {
   enable_dns_hostnames = true
   enable_dns_support   = true
 
-  enable_s3_endpoint       = true
-  enable_dynamodb_endpoint = true
-
   public_subnet_tags = {
     "kubernetes.io/role/elb" = "1"
   }
@@ -59,6 +56,7 @@ module "eks" {
     "eks-pod-identity-agent" = {
       before_compute = true
     }
+    "metrics-server" = {}
   }
 
   access_entries = {
@@ -92,6 +90,30 @@ module "eks" {
   tags = {
     Environment = var.environment
     Project     = var.name
+  }
+}
+
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = module.vpc.vpc_id
+  service_name      = "com.amazonaws.${var.aws_region}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = module.vpc.private_route_table_ids
+
+  tags = {
+    Name        = "${var.name}-${var.environment}-s3"
+    Environment = var.environment
+  }
+}
+
+resource "aws_vpc_endpoint" "dynamodb" {
+  vpc_id            = module.vpc.vpc_id
+  service_name      = "com.amazonaws.${var.aws_region}.dynamodb"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = module.vpc.private_route_table_ids
+
+  tags = {
+    Name        = "${var.name}-${var.environment}-dynamodb"
+    Environment = var.environment
   }
 }
 
