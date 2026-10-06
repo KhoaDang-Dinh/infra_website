@@ -1,0 +1,7 @@
+aws_region          = "ap-southeast-1"
+root_domain         = "example.com"
+artifact_bucket_name = "axoview-artifacts-123456789012-ap-southeast-1"
+ecr_repository_name  = "axoview-backend"
+
+# Production should receive a SHA already verified in dev.
+release_sha = ""
