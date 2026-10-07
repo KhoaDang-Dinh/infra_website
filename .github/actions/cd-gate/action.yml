@@ -18,9 +18,9 @@ runs:
     - name: Validate promotion policy
       shell: bash
       env:
-        TARGET_ENV: \${{ inputs.environment }}
-        RELEASE_SHA: \${{ inputs.release_sha }}
-        COMPONENT: \${{ inputs.component }}
+        TARGET_ENV: ${{ inputs.environment }}
+        RELEASE_SHA: ${{ inputs.release_sha }}
+        COMPONENT: ${{ inputs.component }}
       run: |
         set -euo pipefail
 
@@ -62,7 +62,7 @@ runs:
     - name: Validate deployment configuration
       shell: bash
       env:
-        COMPONENT: \${{ inputs.component }}
+        COMPONENT: ${{ inputs.component }}
       run: |
         set -euo pipefail
 
@@ -103,8 +103,8 @@ runs:
     - name: Validate immutable release manifest
       shell: bash
       env:
-        TARGET_ENV: \${{ inputs.environment }}
-        RELEASE_SHA: \${{ inputs.release_sha }}
+        TARGET_ENV: ${{ inputs.environment }}
+        RELEASE_SHA: ${{ inputs.release_sha }}
       run: |
         set -euo pipefail
 
@@ -137,7 +137,7 @@ runs:
     - name: Validate frontend artifact
       shell: bash
       env:
-        RELEASE_SHA: \${{ inputs.release_sha }}
+        RELEASE_SHA: ${{ inputs.release_sha }}
       run: |
         set -euo pipefail
 
@@ -150,10 +150,10 @@ runs:
           --key "releases/$RELEASE_SHA/frontend/app.html" >/dev/null
 
     - name: Validate backend artifact and EKS target
-      if: \${{ inputs.component == 'full' }}
+      if: ${{ inputs.component == 'full' }}
       shell: bash
       env:
-        RELEASE_SHA: \${{ inputs.release_sha }}
+        RELEASE_SHA: ${{ inputs.release_sha }}
       run: |
         set -euo pipefail
 
@@ -197,9 +197,9 @@ runs:
     - name: CD gate summary
       shell: bash
       env:
-        TARGET_ENV: \${{ inputs.environment }}
-        RELEASE_SHA: \${{ inputs.release_sha }}
-        COMPONENT: \${{ inputs.component }}
+        TARGET_ENV: ${{ inputs.environment }}
+        RELEASE_SHA: ${{ inputs.release_sha }}
+        COMPONENT: ${{ inputs.component }}
       run: |
         {
           echo "## CD gate passed"
