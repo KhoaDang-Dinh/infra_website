@@ -75,13 +75,51 @@ jobs:
           release_sha: ${{ inputs.release_sha }}
           component: full
 
-      - name: Promote frontend artifact
+      - name: Download frontend release
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
+        shell: bash
         run: |
-          aws s3 sync             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"             "s3://$FRONTEND_BUCKET/"             --delete             --only-show-errors
+          set -euo pipefail
 
-          aws cloudfront create-invalidation             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --paths "/" "/app*" "/*.html"
+          rm -rf frontend-release
+          mkdir -p frontend-release
+
+          aws s3 sync             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"             frontend-release/             --only-show-errors
+
+          test -f frontend-release/index.html
+          test -f frontend-release/app.html
+
+      - name: Deploy immutable frontend assets to S3
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws s3 sync             frontend-release/             "s3://$FRONTEND_BUCKET/"             --delete             --exclude "*.html"             --cache-control "public,max-age=31536000,immutable"             --only-show-errors
+
+      - name: Deploy HTML entry points without long cache
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          while IFS= read -r -d '' file; do
+            key="${file#frontend-release/}"
+
+            aws s3 cp               "$file"               "s3://$FRONTEND_BUCKET/$key"               --content-type "text/html; charset=utf-8"               --cache-control "no-cache, no-store, must-revalidate"               --only-show-errors
+          done < <(find frontend-release -type f -name '*.html' -print0)
+
+      - name: Invalidate CloudFront entry points
+        id: cloudfront
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          INVALIDATION_ID="$(aws cloudfront create-invalidation             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --paths "/" "/index.html" "/app" "/app.html"             --query 'Invalidation.Id'             --output text)"
+
+          echo "id=$INVALIDATION_ID" >> "$GITHUB_OUTPUT"
+          echo "Waiting for CloudFront invalidation $INVALIDATION_ID"
+
+          aws cloudfront wait invalidation-completed             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --id "$INVALIDATION_ID"
 
       - name: Resolve immutable backend image
         id: backend
@@ -107,3 +145,52 @@ jobs:
           sed             -e "s|__API_ORIGIN_DOMAIN__|$API_ORIGIN_DOMAIN|g"             -e "s|__ALB_CERTIFICATE_ARN__|$ALB_CERTIFICATE_ARN|g"             deploy/k8s/ingress.yaml.tpl | kubectl apply -f -
 
           kubectl -n axoview rollout status deployment/axoview-api --timeout=5m
+
+      - name: Verify backend deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          kubectl -n axoview get deployment axoview-api
+          kubectl -n axoview get pods -l app=axoview-api
+          kubectl -n axoview get service axoview-api
+          kubectl -n axoview get ingress axoview-api
+
+      - name: Smoke test backend origin
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl --fail --silent --show-error --location             --retry 10             --retry-delay 5             "https://$API_ORIGIN_DOMAIN/healthz" | jq -e '.ok == true'
+
+      - name: Smoke test public application path
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl --fail --silent --show-error --location             --retry 5             --retry-delay 3             "$PUBLIC_BASE_URL/" >/dev/null
+
+          curl --fail --silent --show-error --location             --retry 5             --retry-delay 3             "$PUBLIC_BASE_URL/app" >/dev/null
+
+          curl --fail --silent --show-error --location             --retry 10             --retry-delay 5             "$PUBLIC_BASE_URL/api/config" | jq -e '.serverStorage == false'
+
+      - name: Deployment summary
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
+          INVALIDATION_ID: ${{ steps.cloudfront.outputs.id }}
+        shell: bash
+        run: |
+          {
+            echo "## Axoview deployment"
+            echo
+            echo "- Environment: `${{ inputs.environment }}`"
+            echo "- Release: `$RELEASE_SHA`"
+            echo "- Frontend bucket: `$FRONTEND_BUCKET`"
+            echo "- CloudFront distribution: `$CLOUDFRONT_DISTRIBUTION_ID`"
+            echo "- CloudFront invalidation: `$INVALIDATION_ID`"
+            echo "- Backend image: `$BACKEND_IMAGE`"
+            echo "- EKS cluster: `$EKS_CLUSTER_NAME`"
+            echo "- Public URL: `$PUBLIC_BASE_URL`"
+            echo "- API origin: `https://$API_ORIGIN_DOMAIN`"
+          } >> "$GITHUB_STEP_SUMMARY"

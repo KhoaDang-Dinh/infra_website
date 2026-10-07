@@ -89,8 +89,8 @@ runs:
         fi
 
         missing=0
-        for name in "\${required[@]}"; do
-          if [ -z "\${!name:-}" ]; then
+        for name in "${required[@]}"; do
+          if [ -z "${!name:-}" ]; then
             echo "::error::Required deployment variable $name is empty."
             missing=1
           fi
