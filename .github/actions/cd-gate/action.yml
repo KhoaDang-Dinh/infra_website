@@ -1,0 +1,216 @@
+name: Axoview CD gate
+description: Validate an immutable Axoview release before any AWS deployment writes occur.
+
+inputs:
+  environment:
+    description: Target deployment environment (dev or prod)
+    required: true
+  release_sha:
+    description: Full immutable Axoview Git SHA
+    required: true
+  component:
+    description: Deployment surface to validate (website or full)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate promotion policy
+      shell: bash
+      env:
+        TARGET_ENV: \${{ inputs.environment }}
+        RELEASE_SHA: \${{ inputs.release_sha }}
+        COMPONENT: \${{ inputs.component }}
+      run: |
+        set -euo pipefail
+
+        case "$TARGET_ENV" in
+          dev)
+            EXPECTED_INFRA_REF="refs/heads/dev"
+            EXPECTED_APP_REF="dev"
+            ;;
+          prod)
+            EXPECTED_INFRA_REF="refs/heads/main"
+            EXPECTED_APP_REF="master"
+            ;;
+          *)
+            echo "::error::Unsupported deployment environment '$TARGET_ENV'."
+            exit 1
+            ;;
+        esac
+
+        case "$COMPONENT" in
+          website|full) ;;
+          *)
+            echo "::error::Unsupported CD gate component '$COMPONENT'."
+            exit 1
+            ;;
+        esac
+
+        if [ "$GITHUB_REF" != "$EXPECTED_INFRA_REF" ]; then
+          echo "::error::$TARGET_ENV deployment must run from infra ref $EXPECTED_INFRA_REF; got $GITHUB_REF."
+          exit 1
+        fi
+
+        if ! [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::release_sha must be a full 40-character lowercase Git SHA."
+          exit 1
+        fi
+
+        echo "EXPECTED_APP_REF=$EXPECTED_APP_REF" >> "$GITHUB_ENV"
+
+    - name: Validate deployment configuration
+      shell: bash
+      env:
+        COMPONENT: \${{ inputs.component }}
+      run: |
+        set -euo pipefail
+
+        required=(
+          AWS_REGION
+          ARTIFACT_BUCKET
+          FRONTEND_BUCKET
+          CLOUDFRONT_DISTRIBUTION_ID
+          PUBLIC_BASE_URL
+        )
+
+        if [ "$COMPONENT" = "full" ]; then
+          required+=(
+            ECR_REPOSITORY
+            EKS_CLUSTER_NAME
+            API_ORIGIN_DOMAIN
+            ALB_CERTIFICATE_ARN
+            DATA_BUCKET
+            DYNAMODB_TABLE
+            COGNITO_USER_POOL_ID
+            COGNITO_CLIENT_ID
+            COGNITO_ISSUER
+          )
+        fi
+
+        missing=0
+        for name in "\${required[@]}"; do
+          if [ -z "\${!name:-}" ]; then
+            echo "::error::Required deployment variable $name is empty."
+            missing=1
+          fi
+        done
+
+        if [ "$missing" -ne 0 ]; then
+          exit 1
+        fi
+
+    - name: Validate immutable release manifest
+      shell: bash
+      env:
+        TARGET_ENV: \${{ inputs.environment }}
+        RELEASE_SHA: \${{ inputs.release_sha }}
+      run: |
+        set -euo pipefail
+
+        aws s3 cp \
+          "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/release-manifest.json" \
+          release-manifest.json \
+          --only-show-errors
+
+        MANIFEST_SHA="$(jq -r '.gitSha // empty' release-manifest.json)"
+        SOURCE_REF="$(jq -r '.sourceRef // empty' release-manifest.json)"
+        FRONTEND_URI="$(jq -r '.frontend.uri // empty' release-manifest.json)"
+        EXPECTED_FRONTEND_URI="s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"
+
+        if [ "$MANIFEST_SHA" != "$RELEASE_SHA" ]; then
+          echo "::error::Release manifest SHA '$MANIFEST_SHA' does not match requested SHA '$RELEASE_SHA'."
+          exit 1
+        fi
+
+        if [ "$SOURCE_REF" != "$EXPECTED_APP_REF" ]; then
+          echo "::error::$TARGET_ENV requires an Axoview release published from '$EXPECTED_APP_REF'; manifest sourceRef is '$SOURCE_REF'."
+          echo "::error::Republish the release from the correct Axoview branch before deployment."
+          exit 1
+        fi
+
+        if [ "$FRONTEND_URI" != "$EXPECTED_FRONTEND_URI" ]; then
+          echo "::error::Manifest frontend URI does not match the immutable release location."
+          exit 1
+        fi
+
+    - name: Validate frontend artifact
+      shell: bash
+      env:
+        RELEASE_SHA: \${{ inputs.release_sha }}
+      run: |
+        set -euo pipefail
+
+        aws s3api head-object \
+          --bucket "$ARTIFACT_BUCKET" \
+          --key "releases/$RELEASE_SHA/frontend/index.html" >/dev/null
+
+        aws s3api head-object \
+          --bucket "$ARTIFACT_BUCKET" \
+          --key "releases/$RELEASE_SHA/frontend/app.html" >/dev/null
+
+    - name: Validate backend artifact and EKS target
+      if: \${{ inputs.component == 'full' }}
+      shell: bash
+      env:
+        RELEASE_SHA: \${{ inputs.release_sha }}
+      run: |
+        set -euo pipefail
+
+        ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+        EXPECTED_IMAGE="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY:$RELEASE_SHA"
+        MANIFEST_IMAGE="$(jq -r '.backend.image // empty' release-manifest.json)"
+        MANIFEST_DIGEST="$(jq -r '.backend.digest // empty' release-manifest.json)"
+
+        if [ "$MANIFEST_IMAGE" != "$EXPECTED_IMAGE" ]; then
+          echo "::error::Manifest backend image '$MANIFEST_IMAGE' does not match expected immutable image '$EXPECTED_IMAGE'."
+          exit 1
+        fi
+
+        if ! [[ "$MANIFEST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Manifest backend digest is missing or malformed."
+          exit 1
+        fi
+
+        ECR_DIGEST="$(aws ecr describe-images \
+          --repository-name "$ECR_REPOSITORY" \
+          --image-ids "imageTag=$RELEASE_SHA" \
+          --query 'imageDetails[0].imageDigest' \
+          --output text)"
+
+        if [ "$ECR_DIGEST" != "$MANIFEST_DIGEST" ]; then
+          echo "::error::ECR digest '$ECR_DIGEST' does not match manifest digest '$MANIFEST_DIGEST'."
+          exit 1
+        fi
+
+        CLUSTER_STATUS="$(aws eks describe-cluster \
+          --name "$EKS_CLUSTER_NAME" \
+          --region "$AWS_REGION" \
+          --query 'cluster.status' \
+          --output text)"
+
+        if [ "$CLUSTER_STATUS" != "ACTIVE" ]; then
+          echo "::error::EKS cluster '$EKS_CLUSTER_NAME' is not ACTIVE (status=$CLUSTER_STATUS)."
+          exit 1
+        fi
+
+    - name: CD gate summary
+      shell: bash
+      env:
+        TARGET_ENV: \${{ inputs.environment }}
+        RELEASE_SHA: \${{ inputs.release_sha }}
+        COMPONENT: \${{ inputs.component }}
+      run: |
+        {
+          echo "## CD gate passed"
+          echo
+          echo "- Environment: \`$TARGET_ENV\`"
+          echo "- Axoview source branch: \`$EXPECTED_APP_REF\`"
+          echo "- Release: \`$RELEASE_SHA\`"
+          echo "- Component: \`$COMPONENT\`"
+          echo "- Frontend artifact: verified"
+          if [ "$COMPONENT" = "full" ]; then
+            echo "- Backend digest: verified in ECR"
+            echo "- EKS target: ACTIVE"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"

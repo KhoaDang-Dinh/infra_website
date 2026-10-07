@@ -68,12 +68,12 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Fetch release manifest
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
-        run: |
-          aws s3 cp             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/release-manifest.json"             release-manifest.json
-          test "$(jq -r .gitSha release-manifest.json)" = "$RELEASE_SHA"
+      - name: CD gate
+        uses: ./.github/actions/cd-gate
+        with:
+          environment: ${{ inputs.environment }}
+          release_sha: ${{ inputs.release_sha }}
+          component: full
 
       - name: Promote frontend artifact
         env:
