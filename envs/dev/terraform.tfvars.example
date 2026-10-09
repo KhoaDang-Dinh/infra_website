@@ -1,0 +1,10 @@
+aws_region          = "ap-southeast-1"
+root_domain         = "example.com"
+artifact_bucket_name = "axoview-artifacts-123456789012-ap-southeast-1"
+ecr_repository_name  = "axoview-backend"
+
+# Set only when promoting an immutable application release.
+release_sha = ""
+
+# Required: public egress IPv4 CIDRs for developers/testers.
+dev_allowed_ipv4_cidrs = ["203.0.113.10/32"]

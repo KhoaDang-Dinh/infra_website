@@ -1,0 +1,59 @@
+output "cluster_name" {
+  value = aws_eks_cluster.this.name
+}
+
+output "cluster_endpoint" {
+  value = aws_eks_cluster.this.endpoint
+}
+
+output "frontend_bucket_name" {
+  value = aws_s3_bucket.frontend.bucket
+}
+
+output "data_bucket_name" {
+  value = aws_s3_bucket.data.bucket
+}
+
+output "dynamodb_table_name" {
+  value = aws_dynamodb_table.app.name
+}
+
+output "cloudfront_distribution_id" {
+  value = aws_cloudfront_distribution.this.id
+}
+
+output "cloudfront_domain_name" {
+  value = aws_cloudfront_distribution.this.domain_name
+}
+
+output "public_url" {
+  value = "https://${var.domain_name}"
+}
+
+output "api_origin_url" {
+  value = "https://origin.${var.domain_name}"
+}
+
+output "cognito_user_pool_id" {
+  value = aws_cognito_user_pool.this.id
+}
+
+output "cognito_client_id" {
+  value = aws_cognito_user_pool_client.spa.id
+}
+
+output "cognito_issuer" {
+  value = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
+}
+
+output "cognito_domain" {
+  value = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
+}
+
+output "app_pod_identity_role_arn" {
+  value = aws_iam_role.app.arn
+}
+
+output "release_sha" {
+  value = var.release_sha
+}

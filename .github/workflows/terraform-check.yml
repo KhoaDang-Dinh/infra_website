@@ -39,13 +39,31 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
       - uses: hashicorp/setup-terraform@v3
 
-      - name: Terraform init without backend
-        working-directory: ${{ matrix.root }}
-        run: terraform init -backend=false
+      - name: Terraform format
+        run: terraform fmt -check -diff -recursive
 
-      - name: Terraform validate
-        working-directory: ${{ matrix.root }}
-        run: terraform validate
+      - name: Validate bootstrap
+        working-directory: bootstrap/artifacts
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate global DNS
+        working-directory: global/dns
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate dev
+        working-directory: envs/dev
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate prod
+        working-directory: envs/prod
+        run: |
+          terraform init -backend=false
+          terraform validate

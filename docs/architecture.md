@@ -1,0 +1,99 @@
+# Full-system architecture
+
+## Request path
+
+```text
+Browser
+  |
+  | HTTPS
+  v
+CloudFront
+  |-----------------------------|
+  |                             |
+  | static                      | /api/*
+  v                             v
+private S3                    ALB :443
+                                |
+                                | HTTP NodePort 30080
+                                v
+                           EKS Service
+                            /       \
+                         API pod   API pod
+                            \       /
+                             +-----+
+                               |
+                     EKS Pod Identity
+                         /          \
+                        v            v
+                 DynamoDB          S3 data
+```
+
+The ALB has no general-internet ingress rule. Its security group permits port 443 only from the AWS-managed CloudFront origin-facing prefix list.
+
+## Network
+
+Each environment gets a separate VPC and two Availability Zones.
+
+```text
+public subnet A   public subnet B
+      |                 |
+      +------ ALB ------+
+      |
+      +-- NAT gateway (single NAT baseline)
+
+private subnet A  private subnet B
+      |                 |
+      +---- EKS nodes --+
+```
+
+S3 and DynamoDB gateway endpoints are included so those data paths do not require NAT.
+
+Dev uses Spot worker capacity as the cost-optimized baseline. Prod uses On-Demand workers and ALB deletion protection.
+
+## Identity
+
+There are three separate identity planes:
+
+1. **GitHub -> AWS**: GitHub OIDC with branch-scoped IAM roles. No long-lived AWS access keys.
+2. **EKS pod -> AWS**: EKS Pod Identity. The Axoview service account receives only the application data role.
+3. **Customer -> application**: separate Cognito pool/client per environment, Authorization Code flow with no client secret. Application JWT verification is still an Axoview code task.
+
+## Data
+
+Each environment has:
+
+- private versioned S3 frontend bucket;
+- private versioned S3 application-data bucket;
+- DynamoDB PAY_PER_REQUEST metadata table with PITR;
+- separate Cognito user pool and SPA client.
+
+The intended application model is S3 for immutable/versioned diagram bodies and DynamoDB for ownership, metadata, folder/share state, and optimistic concurrency.
+
+## Observability
+
+The EKS `amazon-cloudwatch-observability` add-on is installed using Pod Identity, enabling the AWS baseline for Container Insights/Application Signals. Axoview should later add OpenTelemetry SDK instrumentation and can export standard OTLP to an LGTM collector without changing the environment boundary.
+
+## Release lifecycle
+
+```text
+Axoview source
+    |
+    v
+Publish artifacts
+    |
+    +---- frontend ----> immutable S3 release
+    |
+    +---- backend -----> immutable ECR SHA tag
+    |
+    v
+Deploy DEV
+    |
+    v
+public smoke test
+    |
+    v
+write promotions/dev.json
+    |
+    v
+Deploy PROD (same SHA only)
+```
