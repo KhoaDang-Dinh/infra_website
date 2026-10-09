@@ -4,10 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       app_ref:
-        description: Axoview git ref to publish (branch, tag, or SHA)
+        description: Axoview branch to publish
         required: true
         default: dev
-        type: string
+        type: choice
+        options:
+          - dev
+          - master
 
 permissions:
   contents: read
@@ -23,8 +26,6 @@ jobs:
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       AWS_ROLE_ARN: ${{ vars.AWS_ARTIFACT_PUBLISHER_ROLE_ARN }}
-      ARTIFACT_BUCKET: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
-      ECR_REPOSITORY: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
 
     steps:
       - name: Check out infrastructure repository
@@ -43,13 +44,19 @@ jobs:
         run: |
           APP_SHA="$(git -C app rev-parse HEAD)"
           echo "sha=$APP_SHA" >> "$GITHUB_OUTPUT"
-          echo "Publishing Axoview $APP_SHA"
+          echo "Publishing Axoview ${{ inputs.app_ref }} at $APP_SHA"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform artifact contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: ${{ inputs.app_ref == 'dev' && 'dev' || 'prod' }}
+          component: publisher
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -102,12 +109,14 @@ jobs:
       - name: Publish release manifest
         env:
           APP_SHA: ${{ steps.app.outputs.sha }}
+          SOURCE_REF: ${{ inputs.app_ref }}
           IMAGE_URI: ${{ steps.backend.outputs.uri }}
           IMAGE_DIGEST: ${{ steps.backend.outputs.digest }}
         shell: bash
         run: |
-          jq -n             --arg gitSha "$APP_SHA"             --arg frontend "s3://$ARTIFACT_BUCKET/releases/$APP_SHA/frontend/"             --arg image "$IMAGE_URI"             --arg digest "$IMAGE_DIGEST"             '{
+          jq -n             --arg gitSha "$APP_SHA"             --arg sourceRef "$SOURCE_REF"             --arg frontend "s3://$ARTIFACT_BUCKET/releases/$APP_SHA/frontend/"             --arg image "$IMAGE_URI"             --arg digest "$IMAGE_DIGEST"             '{
               gitSha: $gitSha,
+              sourceRef: $sourceRef,
               frontend: { uri: $frontend },
               backend: { image: $image, digest: $digest }
             }' > release-manifest.json
@@ -123,6 +132,7 @@ jobs:
           {
             echo "## Axoview artifact release"
             echo
+            echo "- Source branch: `${{ inputs.app_ref }}`"
             echo "- Git SHA: `$APP_SHA`"
             echo "- Frontend: `s3://$ARTIFACT_BUCKET/releases/$APP_SHA/frontend/`"
             echo "- Backend: `$IMAGE_URI@$IMAGE_DIGEST`"

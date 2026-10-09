@@ -4,6 +4,7 @@ locals {
   ecr_repository_name  = "${var.project_name}-backend"
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
+  deployment_environments  = toset(["dev", "prod"])
 }
 
 resource "aws_s3_bucket" "artifacts" {
@@ -99,14 +100,25 @@ resource "aws_ecr_repository" "backend" {
   }
 }
 
+resource "aws_ssm_parameter" "artifact_bucket" {
+  for_each = local.deployment_environments
+  name     = "/${var.project_name}/${each.key}/deployment/artifact_bucket"
+  type     = "String"
+  value    = aws_s3_bucket.artifacts.bucket
+}
+
+resource "aws_ssm_parameter" "ecr_repository" {
+  for_each = local.deployment_environments
+  name     = "/${var.project_name}/${each.key}/deployment/ecr_repository"
+  type     = "String"
+  value    = aws_ecr_repository.backend.name
+}
+
 resource "aws_iam_openid_connect_provider" "github" {
   count = var.github_oidc_provider_arn == null ? 1 : 0
 
-  url = "https://token.actions.githubusercontent.com"
-
-  client_id_list = [
-    "sts.amazonaws.com",
-  ]
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
 }
 
 data "aws_iam_policy_document" "github_artifact_trust" {
@@ -184,6 +196,21 @@ data "aws_iam_policy_document" "artifact_publisher" {
       "ecr:UploadLayerPart",
     ]
     resources = [aws_ecr_repository.backend.arn]
+  }
+
+  statement {
+    sid    = "ReadArtifactDeploymentParameters"
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+    ]
+    resources = flatten([
+      for environment in local.deployment_environments : [
+        "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/${environment}/deployment/artifact_bucket",
+        "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/${environment}/deployment/ecr_repository",
+      ]
+    ])
   }
 }
 
