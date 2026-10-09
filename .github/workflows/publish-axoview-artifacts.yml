@@ -26,8 +26,6 @@ jobs:
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       AWS_ROLE_ARN: ${{ vars.AWS_ARTIFACT_PUBLISHER_ROLE_ARN }}
-      ARTIFACT_BUCKET: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
-      ECR_REPOSITORY: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
 
     steps:
       - name: Check out infrastructure repository
@@ -53,6 +51,12 @@ jobs:
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform artifact contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: ${{ inputs.app_ref == 'dev' && 'dev' || 'prod' }}
+          component: publisher
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
