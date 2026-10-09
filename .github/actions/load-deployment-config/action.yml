@@ -64,7 +64,12 @@ runs:
         esac
 
         PREFIX="/axoview/$TARGET_ENV/deployment"
-        PARAMETERS_JSON="$(aws ssm get-parameters-by-path           --path "$PREFIX/"           --recursive           --output json)"
+
+        if [ "$COMPONENT" = "publisher" ]; then
+          PARAMETERS_JSON="$(aws ssm get-parameters             --names               "$PREFIX/artifact_bucket"               "$PREFIX/ecr_repository"             --output json)"
+        else
+          PARAMETERS_JSON="$(aws ssm get-parameters-by-path             --path "$PREFIX/"             --recursive             --output json)"
+        fi
 
         value_for() {
           local key="$1"
