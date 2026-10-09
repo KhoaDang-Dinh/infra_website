@@ -1,0 +1,119 @@
+name: Load Axoview deployment config
+description: Load Terraform-published deployment parameters from AWS Systems Manager Parameter Store.
+
+inputs:
+  environment:
+    description: Target deployment environment (dev or prod)
+    required: true
+  component:
+    description: Required parameter set (publisher, website, or full)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Load deployment parameters from SSM
+      shell: bash
+      env:
+        TARGET_ENV: ${{ inputs.environment }}
+        COMPONENT: ${{ inputs.component }}
+      run: |
+        set -euo pipefail
+
+        case "$TARGET_ENV" in
+          dev|prod) ;;
+          *)
+            echo "::error::Unsupported deployment environment '$TARGET_ENV'."
+            exit 1
+            ;;
+        esac
+
+        case "$COMPONENT" in
+          publisher)
+            required=(artifact_bucket ecr_repository)
+            ;;
+          website)
+            required=(
+              artifact_bucket
+              frontend_bucket
+              cloudfront_distribution_id
+              public_base_url
+            )
+            ;;
+          full)
+            required=(
+              artifact_bucket
+              ecr_repository
+              eks_cluster_name
+              frontend_bucket
+              cloudfront_distribution_id
+              public_base_url
+              api_origin_domain
+              alb_certificate_arn
+              data_bucket
+              dynamodb_table
+              cognito_user_pool_id
+              cognito_client_id
+              cognito_issuer
+            )
+            ;;
+          *)
+            echo "::error::Unsupported deployment config component '$COMPONENT'."
+            exit 1
+            ;;
+        esac
+
+        PREFIX="/axoview/$TARGET_ENV/deployment"
+        PARAMETERS_JSON="$(aws ssm get-parameters-by-path           --path "$PREFIX/"           --recursive           --output json)"
+
+        value_for() {
+          local key="$1"
+          jq -r --arg name "$PREFIX/$key"             '.Parameters[] | select(.Name == $name) | .Value'             <<<"$PARAMETERS_JSON" | head -n1
+        }
+
+        export_name_for() {
+          case "$1" in
+            artifact_bucket) echo ARTIFACT_BUCKET ;;
+            ecr_repository) echo ECR_REPOSITORY ;;
+            eks_cluster_name) echo EKS_CLUSTER_NAME ;;
+            frontend_bucket) echo FRONTEND_BUCKET ;;
+            cloudfront_distribution_id) echo CLOUDFRONT_DISTRIBUTION_ID ;;
+            public_base_url) echo PUBLIC_BASE_URL ;;
+            api_origin_domain) echo API_ORIGIN_DOMAIN ;;
+            alb_certificate_arn) echo ALB_CERTIFICATE_ARN ;;
+            data_bucket) echo DATA_BUCKET ;;
+            dynamodb_table) echo DYNAMODB_TABLE ;;
+            cognito_user_pool_id) echo COGNITO_USER_POOL_ID ;;
+            cognito_client_id) echo COGNITO_CLIENT_ID ;;
+            cognito_issuer) echo COGNITO_ISSUER ;;
+            *)
+              echo "::error::Unknown deployment parameter '$1'." >&2
+              return 1
+              ;;
+          esac
+        }
+
+        missing=0
+        for key in "${required[@]}"; do
+          value="$(value_for "$key")"
+          if [ -z "$value" ] || [ "$value" = "null" ]; then
+            echo "::error::Missing SSM parameter $PREFIX/$key."
+            missing=1
+            continue
+          fi
+
+          export_name="$(export_name_for "$key")"
+          echo "$export_name=$value" >> "$GITHUB_ENV"
+        done
+
+        if [ "$missing" -ne 0 ]; then
+          exit 1
+        fi
+
+        {
+          echo "## Deployment configuration"
+          echo
+          echo "- Environment: `$TARGET_ENV`"
+          echo "- Source: SSM `$PREFIX/*`"
+          echo "- Contract: `$COMPONENT`"
+        } >> "$GITHUB_STEP_SUMMARY"
