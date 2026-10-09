@@ -28,6 +28,8 @@ spec:
     metadata:
       labels:
         app: axoview-api
+      annotations:
+        axoview/config-revision: "__CONFIG_REVISION__"
     spec:
       serviceAccountName: axoview-api
       containers:
@@ -37,25 +39,16 @@ spec:
           ports:
             - name: http
               containerPort: 3001
+          envFrom:
+            - configMapRef:
+                name: axoview-runtime-config
           env:
             - name: NODE_ENV
               value: production
             - name: BACKEND_PORT
               value: "3001"
-            - name: PUBLIC_BASE_URL
-              value: __PUBLIC_BASE_URL__
             - name: ENABLE_SERVER_STORAGE
               value: "false"
-            - name: AXOVIEW_DATA_BUCKET
-              value: __DATA_BUCKET__
-            - name: AXOVIEW_DYNAMODB_TABLE
-              value: __DYNAMODB_TABLE__
-            - name: COGNITO_USER_POOL_ID
-              value: __COGNITO_USER_POOL_ID__
-            - name: COGNITO_CLIENT_ID
-              value: __COGNITO_CLIENT_ID__
-            - name: COGNITO_ISSUER
-              value: __COGNITO_ISSUER__
           readinessProbe:
             httpGet:
               path: /healthz
