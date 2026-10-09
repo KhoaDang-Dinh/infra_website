@@ -33,6 +33,20 @@ module "edge" {
   api_origin_domain = "origin.${var.root_domain}"
 }
 
+locals {
+  deployment_parameters = {
+    frontend_bucket             = module.edge.frontend_bucket_name
+    cloudfront_distribution_id = module.edge.cloudfront_distribution_id
+  }
+}
+
+resource "aws_ssm_parameter" "deployment" {
+  for_each = local.deployment_parameters
+  name     = "/axoview/prod/deployment/${each.key}"
+  type     = "String"
+  value    = each.value
+}
+
 output "edge" {
   value = {
     frontend_bucket_name       = module.edge.frontend_bucket_name
