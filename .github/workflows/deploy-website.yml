@@ -47,10 +47,6 @@ jobs:
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
-      ARTIFACT_BUCKET: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
-      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
-      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
-      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
 
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +56,12 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform deployment contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: ${{ inputs.environment }}
+          component: website
 
       - name: CD gate
         uses: ./.github/actions/cd-gate
