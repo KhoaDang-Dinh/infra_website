@@ -20,3 +20,9 @@ variable "github_oidc_provider_arn" {
   type        = string
   default     = null
 }
+
+variable "github_application_repository" {
+  description = "GitHub application repository allowed to deploy the dev application through OIDC."
+  type        = string
+  default     = "KhoaDang-Dinh/axoview"
+}
