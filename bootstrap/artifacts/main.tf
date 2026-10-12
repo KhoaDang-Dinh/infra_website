@@ -278,14 +278,40 @@ resource "aws_iam_role" "terraform_prod" {
   assume_role_policy = data.aws_iam_policy_document.github_prod_trust.json
 }
 
+data "aws_iam_policy_document" "github_deploy_trust" {
+  for_each = toset(["dev", "prod"])
+
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_provider_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:environment:${each.key}"]
+    }
+  }
+}
+
 resource "aws_iam_role" "deployer_dev" {
   name               = "${var.project_name}-github-dev-deployer"
-  assume_role_policy = data.aws_iam_policy_document.github_dev_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_deploy_trust["dev"].json
 }
 
 resource "aws_iam_role" "deployer_prod" {
   name               = "${var.project_name}-github-prod-deployer"
-  assume_role_policy = data.aws_iam_policy_document.github_prod_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_deploy_trust["prod"].json
 }
 
 data "aws_iam_policy_document" "deployer" {
