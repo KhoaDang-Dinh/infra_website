@@ -71,6 +71,8 @@ jobs:
           TARGET: ${{ inputs.target }}
           DEV_ROLE: ${{ vars.AWS_TERRAFORM_DEV_ROLE_ARN }}
           PROD_ROLE: ${{ vars.AWS_TERRAFORM_PROD_ROLE_ARN }}
+          DEV_DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          PROD_DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
         run: |
           case "$TARGET" in
             global)
@@ -82,11 +84,13 @@ jobs:
               echo "dir=envs/dev" >> "$GITHUB_OUTPUT"
               echo "key=envs/dev/terraform.tfstate" >> "$GITHUB_OUTPUT"
               echo "role=$DEV_ROLE" >> "$GITHUB_OUTPUT"
+              echo "deploy_role=$DEV_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
               ;;
             prod)
               echo "dir=envs/prod" >> "$GITHUB_OUTPUT"
               echo "key=envs/prod/terraform.tfstate" >> "$GITHUB_OUTPUT"
               echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
+              echo "deploy_role=$PROD_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
               ;;
           esac
 
@@ -103,7 +107,7 @@ jobs:
 
       - name: Set deployment role
         if: ${{ inputs.target != 'global' }}
-        run: echo "TF_VAR_deployment_role_arn=${{ steps.stack.outputs.role }}" >> "$GITHUB_ENV"
+        run: echo "TF_VAR_deployment_role_arn=${{ steps.stack.outputs.deploy_role }}" >> "$GITHUB_ENV"
 
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
