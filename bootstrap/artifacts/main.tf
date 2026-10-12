@@ -384,11 +384,34 @@ data "aws_iam_policy_document" "deployer" {
   }
 
   statement {
-    sid    = "DescribeBackendImage"
+    sid       = "EcrLogin"
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "PublishArtifactObjects"
     effect = "Allow"
     actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+    ]
+    resources = ["${aws_s3_bucket.artifacts.arn}/releases/*"]
+  }
+
+  statement {
+    sid    = "PublishBackendImage"
+    effect = "Allow"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
       "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
       "ecr:DescribeImages",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
     ]
     resources = [aws_ecr_repository.backend.arn]
   }
