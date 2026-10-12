@@ -1,0 +1,235 @@
+name: Deploy Axoview release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment receiving the existing release
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      release_sha:
+        description: Full Axoview Git SHA already published by Publish Axoview artifacts
+        required: true
+        type: string
+      confirm_prod:
+        description: Type PROD when promoting to production
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      ARTIFACT_BUCKET: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
+      ECR_REPOSITORY: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
+      TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+      TF_VAR_root_domain: ${{ vars.ROOT_DOMAIN }}
+      TF_VAR_artifact_bucket_name: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
+      TF_VAR_ecr_repository_name: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
+      TF_VAR_dev_allowed_ipv4_cidrs: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+
+    steps:
+      - name: Enforce promotion branch
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          if [ "$TARGET" = "dev" ] && [ "$GITHUB_REF_NAME" != "dev" ]; then
+            echo "::error::dev releases must be deployed from dev"
+            exit 1
+          fi
+
+          if [ "$TARGET" = "prod" ]; then
+            if [ "$GITHUB_REF_NAME" != "main" ]; then
+              echo "::error::production releases must be deployed from main"
+              exit 1
+            fi
+            if [ "$CONFIRM_PROD" != "PROD" ]; then
+              echo "::error::production promotion requires confirm_prod=PROD"
+              exit 1
+            fi
+          fi
+
+          if ! [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_sha must be a full 40-character Git SHA"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Select environment
+        id: env
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          DEV_ROLE: ${{ vars.AWS_TERRAFORM_DEV_ROLE_ARN }}
+          PROD_ROLE: ${{ vars.AWS_TERRAFORM_PROD_ROLE_ARN }}
+        run: |
+          if [ "$TARGET" = "dev" ]; then
+            echo "dir=envs/dev" >> "$GITHUB_OUTPUT"
+            echo "key=envs/dev/terraform.tfstate" >> "$GITHUB_OUTPUT"
+            echo "role=$DEV_ROLE" >> "$GITHUB_OUTPUT"
+            echo "min=2" >> "$GITHUB_OUTPUT"
+            echo "max=4" >> "$GITHUB_OUTPUT"
+          else
+            echo "dir=envs/prod" >> "$GITHUB_OUTPUT"
+            echo "key=envs/prod/terraform.tfstate" >> "$GITHUB_OUTPUT"
+            echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
+            echo "min=2" >> "$GITHUB_OUTPUT"
+            echo "max=8" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ steps.env.outputs.role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify immutable release
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          aws s3api head-object             --bucket "$ARTIFACT_BUCKET"             --key "releases/$RELEASE_SHA/release-manifest.json" >/dev/null
+
+          aws ecr describe-images             --repository-name "$ECR_REPOSITORY"             --image-ids "imageTag=$RELEASE_SHA" >/dev/null
+
+      - name: Terraform init
+        working-directory: ${{ steps.env.outputs.dir }}
+        run: |
+          terraform init             -backend-config="bucket=$TF_STATE_BUCKET"             -backend-config="key=${{ steps.env.outputs.key }}"             -backend-config="region=$AWS_REGION"             -backend-config="use_lockfile=true"
+
+      - name: Record release in environment state
+        working-directory: ${{ steps.env.outputs.dir }}
+        env:
+          TF_VAR_deployment_role_arn: ${{ steps.env.outputs.role }}
+          TF_VAR_release_sha: ${{ inputs.release_sha }}
+        run: terraform apply -auto-approve
+
+      - name: Read environment outputs
+        id: tf
+        working-directory: ${{ steps.env.outputs.dir }}
+        shell: bash
+        run: |
+          echo "cluster=$(terraform output -raw cluster_name)" >> "$GITHUB_OUTPUT"
+          echo "frontend_bucket=$(terraform output -raw frontend_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "data_bucket=$(terraform output -raw data_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "ddb=$(terraform output -raw dynamodb_table_name)" >> "$GITHUB_OUTPUT"
+          echo "distribution=$(terraform output -raw cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
+          echo "public_url=$(terraform output -raw public_url)" >> "$GITHUB_OUTPUT"
+          echo "user_pool=$(terraform output -raw cognito_user_pool_id)" >> "$GITHUB_OUTPUT"
+          echo "client_id=$(terraform output -raw cognito_client_id)" >> "$GITHUB_OUTPUT"
+          echo "issuer=$(terraform output -raw cognito_issuer)" >> "$GITHUB_OUTPUT"
+
+      - name: Promote frontend artifact
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          FRONTEND_BUCKET: ${{ steps.tf.outputs.frontend_bucket }}
+          DISTRIBUTION_ID: ${{ steps.tf.outputs.distribution }}
+        run: |
+          aws s3 sync             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"             "s3://$FRONTEND_BUCKET/"             --delete             --only-show-errors
+
+          aws cloudfront create-invalidation             --distribution-id "$DISTRIBUTION_ID"             --paths "/*"
+
+      - name: Resolve backend image
+        id: image
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        shell: bash
+        run: |
+          REPO_URI="$(aws ecr describe-repositories             --repository-names "$ECR_REPOSITORY"             --query 'repositories[0].repositoryUri'             --output text)"
+          echo "uri=$REPO_URI:$RELEASE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "${{ steps.tf.outputs.cluster }}" --region "$AWS_REGION"
+
+      - name: Render Kubernetes release
+        shell: bash
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+          PUBLIC_BASE_URL: ${{ steps.tf.outputs.public_url }}
+          DATA_BUCKET: ${{ steps.tf.outputs.data_bucket }}
+          DYNAMODB_TABLE: ${{ steps.tf.outputs.ddb }}
+          COGNITO_USER_POOL_ID: ${{ steps.tf.outputs.user_pool }}
+          COGNITO_CLIENT_ID: ${{ steps.tf.outputs.client_id }}
+          COGNITO_ISSUER: ${{ steps.tf.outputs.issuer }}
+          MIN_REPLICAS: ${{ steps.env.outputs.min }}
+          MAX_REPLICAS: ${{ steps.env.outputs.max }}
+        run: |
+          sed             -e "s|__IMAGE_URI__|$IMAGE_URI|g"             -e "s|__PUBLIC_BASE_URL__|$PUBLIC_BASE_URL|g"             -e "s|__DATA_BUCKET__|$DATA_BUCKET|g"             -e "s|__DYNAMODB_TABLE__|$DYNAMODB_TABLE|g"             -e "s|__COGNITO_USER_POOL_ID__|$COGNITO_USER_POOL_ID|g"             -e "s|__COGNITO_CLIENT_ID__|$COGNITO_CLIENT_ID|g"             -e "s|__COGNITO_ISSUER__|$COGNITO_ISSUER|g"             -e "s|__MIN_REPLICAS__|$MIN_REPLICAS|g"             -e "s|__MAX_REPLICAS__|$MAX_REPLICAS|g"             k8s/axoview.yaml.tpl > /tmp/axoview.yaml
+
+          kubectl apply -f /tmp/axoview.yaml
+          kubectl -n axoview rollout status deployment/axoview-api --timeout=5m
+
+      - name: Smoke test public API
+        env:
+          PUBLIC_URL: ${{ steps.tf.outputs.public_url }}
+        shell: bash
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error "$PUBLIC_URL/api/config" >/dev/null; then
+              echo "Axoview API is healthy through CloudFront"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::public API smoke test failed"
+          exit 1
+
+      - name: Record successful promotion
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          TARGET: ${{ inputs.target }}
+        shell: bash
+        run: |
+          jq -n \
+            --arg release "$RELEASE_SHA" \
+            --arg environment "$TARGET" \
+            --arg infraSha "$GITHUB_SHA" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg deployedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{
+              releaseSha: $release,
+              environment: $environment,
+              infrastructureSha: $infraSha,
+              workflowRunId: $runId,
+              deployedAt: $deployedAt
+            }' > /tmp/promotion.json
+
+          aws s3 cp \
+            /tmp/promotion.json \
+            "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/promotions/$TARGET.json" \
+            --content-type application/json \
+            --cache-control no-store \
+            --only-show-errors
+
+      - name: Deployment summary
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          PUBLIC_URL: ${{ steps.tf.outputs.public_url }}
+        run: |
+          {
+            echo "## Axoview deployment"
+            echo
+            echo "- Environment: `${{ inputs.target }}`"
+            echo "- Release: `$RELEASE_SHA`"
+            echo "- URL: $PUBLIC_URL"
+            echo "- Server storage: disabled until tenant-aware S3/DynamoDB support lands in Axoview"
+          } >> "$GITHUB_STEP_SUMMARY"

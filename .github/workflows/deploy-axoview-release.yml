@@ -1,0 +1,217 @@
+name: Deploy Axoview release
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployment environment
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      release_sha:
+        description: Immutable Axoview Git SHA already published by the artifact workflow
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: axoview-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce branch/environment promotion
+        shell: bash
+        run: |
+          if [ "${{ inputs.environment }}" = "dev" ] && [ "${GITHUB_REF}" != "refs/heads/dev" ]; then
+            echo "::error::Dev deployment must run from the dev branch."
+            exit 1
+          fi
+          if [ "${{ inputs.environment }}" = "prod" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Prod deployment must run from the main branch."
+            exit 1
+          fi
+
+  deploy:
+    needs: guard
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform deployment contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: ${{ inputs.environment }}
+          component: full
+
+      - name: CD gate
+        uses: ./.github/actions/cd-gate
+        with:
+          environment: ${{ inputs.environment }}
+          release_sha: ${{ inputs.release_sha }}
+          component: full
+
+      - name: Download frontend release
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf frontend-release
+          mkdir -p frontend-release
+
+          aws s3 sync             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"             frontend-release/             --only-show-errors
+
+          test -f frontend-release/index.html
+          test -f frontend-release/app.html
+
+      - name: Deploy immutable frontend assets to S3
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws s3 sync             frontend-release/             "s3://$FRONTEND_BUCKET/"             --delete             --exclude "*.html"             --cache-control "public,max-age=31536000,immutable"             --only-show-errors
+
+      - name: Deploy HTML entry points without long cache
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          while IFS= read -r -d '' file; do
+            key="${file#frontend-release/}"
+
+            aws s3 cp               "$file"               "s3://$FRONTEND_BUCKET/$key"               --content-type "text/html; charset=utf-8"               --cache-control "no-cache, no-store, must-revalidate"               --only-show-errors
+          done < <(find frontend-release -type f -name '*.html' -print0)
+
+      - name: Invalidate CloudFront entry points
+        id: cloudfront
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          INVALIDATION_ID="$(aws cloudfront create-invalidation             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --paths "/" "/index.html" "/app" "/app.html"             --query 'Invalidation.Id'             --output text)"
+
+          echo "id=$INVALIDATION_ID" >> "$GITHUB_OUTPUT"
+          echo "Waiting for CloudFront invalidation $INVALIDATION_ID"
+
+          aws cloudfront wait invalidation-completed             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --id "$INVALIDATION_ID"
+
+      - name: Resolve immutable backend image
+        id: backend
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        shell: bash
+        run: |
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          DIGEST="$(jq -r .backend.digest release-manifest.json)"
+          IMAGE="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY@$DIGEST"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Materialize Axoview runtime config from SSM
+        id: runtime_config
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          kubectl create namespace axoview --dry-run=client -o yaml | kubectl apply -f -
+
+          kubectl -n axoview create configmap axoview-runtime-config \
+            --from-literal=PUBLIC_BASE_URL="$PUBLIC_BASE_URL" \
+            --from-literal=AXOVIEW_DATA_BUCKET="$DATA_BUCKET" \
+            --from-literal=AXOVIEW_DYNAMODB_TABLE="$DYNAMODB_TABLE" \
+            --from-literal=COGNITO_USER_POOL_ID="$COGNITO_USER_POOL_ID" \
+            --from-literal=COGNITO_CLIENT_ID="$COGNITO_CLIENT_ID" \
+            --from-literal=COGNITO_ISSUER="$COGNITO_ISSUER" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+          CONFIG_REVISION="$(printf '%s\0' \
+            "$PUBLIC_BASE_URL" \
+            "$DATA_BUCKET" \
+            "$DYNAMODB_TABLE" \
+            "$COGNITO_USER_POOL_ID" \
+            "$COGNITO_CLIENT_ID" \
+            "$COGNITO_ISSUER" | sha256sum | cut -d' ' -f1)"
+
+          echo "revision=$CONFIG_REVISION" >> "$GITHUB_OUTPUT"
+
+      - name: Render and apply workload
+        env:
+          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
+          CONFIG_REVISION: ${{ steps.runtime_config.outputs.revision }}
+        shell: bash
+        run: |
+          sed \
+            -e "s|__BACKEND_IMAGE__|$BACKEND_IMAGE|g" \
+            -e "s|__CONFIG_REVISION__|$CONFIG_REVISION|g" \
+            deploy/k8s/axoview.yaml.tpl | kubectl apply -f -
+
+          kubectl -n axoview rollout status deployment/axoview-api --timeout=5m
+
+      - name: Verify backend deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          kubectl -n axoview get deployment axoview-api
+          kubectl -n axoview get pods -l app=axoview-api
+          kubectl -n axoview get service axoview-api
+
+      - name: Smoke test backend origin
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl --fail --silent --show-error --location             --retry 10             --retry-delay 5             "https://$API_ORIGIN_DOMAIN/healthz" | jq -e '.ok == true'
+
+      - name: Smoke test public application path
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl --fail --silent --show-error --location             --retry 5             --retry-delay 3             "$PUBLIC_BASE_URL/" >/dev/null
+
+          curl --fail --silent --show-error --location             --retry 5             --retry-delay 3             "$PUBLIC_BASE_URL/app" >/dev/null
+
+          curl --fail --silent --show-error --location             --retry 10             --retry-delay 5             "$PUBLIC_BASE_URL/api/config" | jq -e '.serverStorage == false'
+
+      - name: Deployment summary
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
+          INVALIDATION_ID: ${{ steps.cloudfront.outputs.id }}
+        shell: bash
+        run: |
+          {
+            echo "## Axoview deployment"
+            echo
+            echo "- Environment: `${{ inputs.environment }}`"
+            echo "- Release: `$RELEASE_SHA`"
+            echo "- Frontend bucket: `$FRONTEND_BUCKET`"
+            echo "- CloudFront distribution: `$CLOUDFRONT_DISTRIBUTION_ID`"
+            echo "- CloudFront invalidation: `$INVALIDATION_ID`"
+            echo "- Backend image: `$BACKEND_IMAGE`"
+            echo "- EKS cluster: `$EKS_CLUSTER_NAME`"
+            echo "- Public URL: `$PUBLIC_BASE_URL`"
+            echo "- API origin: `https://$API_ORIGIN_DOMAIN`"
+          } >> "$GITHUB_STEP_SUMMARY"

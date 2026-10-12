@@ -1,0 +1,122 @@
+name: Apply infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Terraform stack to apply
+        required: true
+        type: choice
+        options:
+          - global
+          - dev
+          - prod
+      confirm_prod:
+        description: Type PROD when applying production
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+      TF_VAR_root_domain: ${{ vars.ROOT_DOMAIN }}
+      TF_VAR_artifact_bucket_name: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
+      TF_VAR_ecr_repository_name: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
+      TF_VAR_dev_allowed_ipv4_cidrs: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+
+    steps:
+      - name: Enforce branch and production confirmation
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          if [ "$TARGET" = "dev" ] && [ "$GITHUB_REF_NAME" != "dev" ]; then
+            echo "::error::dev infrastructure must be applied from the dev branch"
+            exit 1
+          fi
+
+          if [ "$TARGET" = "global" ] || [ "$TARGET" = "prod" ]; then
+            if [ "$GITHUB_REF_NAME" != "main" ]; then
+              echo "::error::$TARGET infrastructure must be applied from the main branch"
+              exit 1
+            fi
+          fi
+
+          if [ "$TARGET" = "prod" ] && [ "$CONFIRM_PROD" != "PROD" ]; then
+            echo "::error::production apply requires confirm_prod=PROD"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Select role and stack
+        id: stack
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          DEV_ROLE: ${{ vars.AWS_TERRAFORM_DEV_ROLE_ARN }}
+          PROD_ROLE: ${{ vars.AWS_TERRAFORM_PROD_ROLE_ARN }}
+          DEV_DEPLOY_ROLE: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          PROD_DEPLOY_ROLE: ${{ vars.AWS_PROD_DEPLOY_ROLE_ARN }}
+        run: |
+          case "$TARGET" in
+            global)
+              echo "dir=global/dns" >> "$GITHUB_OUTPUT"
+              echo "key=global/dns/terraform.tfstate" >> "$GITHUB_OUTPUT"
+              echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
+              ;;
+            dev)
+              echo "dir=envs/dev" >> "$GITHUB_OUTPUT"
+              echo "key=envs/dev/terraform.tfstate" >> "$GITHUB_OUTPUT"
+              echo "role=$DEV_ROLE" >> "$GITHUB_OUTPUT"
+              echo "deploy_role=$DEV_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+              ;;
+            prod)
+              echo "dir=envs/prod" >> "$GITHUB_OUTPUT"
+              echo "key=envs/prod/terraform.tfstate" >> "$GITHUB_OUTPUT"
+              echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
+              echo "deploy_role=$PROD_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ steps.stack.outputs.role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: |
+          terraform init             -backend-config="bucket=$TF_STATE_BUCKET"             -backend-config="key=${{ steps.stack.outputs.key }}"             -backend-config="region=$AWS_REGION"             -backend-config="use_lockfile=true"
+
+      - name: Set deployment role
+        if: ${{ inputs.target != 'global' }}
+        run: echo "TF_VAR_deployment_role_arn=${{ steps.stack.outputs.deploy_role }}" >> "$GITHUB_ENV"
+
+      - name: Terraform plan
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: terraform plan -out=tfplan
+
+      - name: Terraform apply
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: terraform apply -auto-approve tfplan
+
+      - name: Outputs
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: terraform output
