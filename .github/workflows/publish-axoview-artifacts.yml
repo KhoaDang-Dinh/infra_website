@@ -1,4 +1,5 @@
 name: Publish Axoview artifacts
+run-name: Publish Axoview ${{ inputs.app_sha != '' && inputs.app_sha || inputs.app_ref }}
 
 on:
   workflow_dispatch:
@@ -11,6 +12,16 @@ on:
         options:
           - dev
           - master
+      app_sha:
+        description: Optional exact Axoview commit SHA to publish
+        required: false
+        default: ""
+        type: string
+      deploy_after_publish:
+        description: Deploy the immutable release after publishing it
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -23,6 +34,9 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      app_sha: ${{ steps.app.outputs.sha }}
+      environment: ${{ steps.app.outputs.environment }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       AWS_ROLE_ARN: ${{ vars.AWS_ARTIFACT_PUBLISHER_ROLE_ARN }}
@@ -35,16 +49,58 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KhoaDang-Dinh/axoview
-          ref: ${{ inputs.app_ref }}
+          ref: ${{ inputs.app_sha != '' && inputs.app_sha || inputs.app_ref }}
           path: app
 
       - name: Resolve immutable application SHA
         id: app
         shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.app_sha }}
+          APP_REF: ${{ inputs.app_ref }}
         run: |
+          set -euo pipefail
+
           APP_SHA="$(git -C app rev-parse HEAD)"
+
+          if [ -n "$REQUESTED_SHA" ]; then
+            if ! [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::app_sha must be a full 40-character lowercase Git SHA."
+              exit 1
+            fi
+            if [ "$APP_SHA" != "$REQUESTED_SHA" ]; then
+              echo "::error::Checked-out Axoview SHA $APP_SHA does not match requested SHA $REQUESTED_SHA."
+              exit 1
+            fi
+          fi
+
+          case "$APP_REF" in
+            dev) ENVIRONMENT=dev ;;
+            master) ENVIRONMENT=prod ;;
+            *)
+              echo "::error::Unsupported app_ref '$APP_REF'."
+              exit 1
+              ;;
+          esac
+
           echo "sha=$APP_SHA" >> "$GITHUB_OUTPUT"
-          echo "Publishing Axoview ${{ inputs.app_ref }} at $APP_SHA"
+          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+          echo "Publishing Axoview $APP_REF at $APP_SHA"
+
+      - name: Verify SHA belongs to selected Axoview branch
+        if: ${{ inputs.app_sha != '' }}
+        shell: bash
+        env:
+          APP_SHA: ${{ steps.app.outputs.sha }}
+          APP_REF: ${{ inputs.app_ref }}
+        run: |
+          set -euo pipefail
+
+          git -C app fetch origin "$APP_REF" --depth=1
+          if ! git -C app merge-base --is-ancestor "$APP_SHA" "origin/$APP_REF"; then
+            echo "::error::Axoview SHA $APP_SHA is not reachable from $APP_REF."
+            exit 1
+          fi
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v5
@@ -138,3 +194,12 @@ jobs:
             echo "- Backend: `$IMAGE_URI@$IMAGE_DIGEST`"
             echo "- Manifest: `s3://$ARTIFACT_BUCKET/releases/$APP_SHA/release-manifest.json`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: publish
+    if: ${{ inputs.deploy_after_publish }}
+    uses: ./.github/workflows/deploy-axoview-release.yml
+    with:
+      environment: ${{ needs.publish.outputs.environment }}
+      release_sha: ${{ needs.publish.outputs.app_sha }}
+    secrets: inherit
