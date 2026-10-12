@@ -49,7 +49,6 @@ runs:
               cloudfront_distribution_id
               public_base_url
               api_origin_domain
-              alb_certificate_arn
               data_bucket
               dynamodb_table
               cognito_user_pool_id
@@ -85,7 +84,6 @@ runs:
             cloudfront_distribution_id) echo CLOUDFRONT_DISTRIBUTION_ID ;;
             public_base_url) echo PUBLIC_BASE_URL ;;
             api_origin_domain) echo API_ORIGIN_DOMAIN ;;
-            alb_certificate_arn) echo ALB_CERTIFICATE_ARN ;;
             data_bucket) echo DATA_BUCKET ;;
             dynamodb_table) echo DYNAMODB_TABLE ;;
             cognito_user_pool_id) echo COGNITO_USER_POOL_ID ;;
