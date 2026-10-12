@@ -71,8 +71,8 @@ jobs:
           TARGET: ${{ inputs.target }}
           DEV_ROLE: ${{ vars.AWS_TERRAFORM_DEV_ROLE_ARN }}
           PROD_ROLE: ${{ vars.AWS_TERRAFORM_PROD_ROLE_ARN }}
-          DEV_DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          PROD_DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          DEV_DEPLOY_ROLE: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          PROD_DEPLOY_ROLE: ${{ vars.AWS_PROD_DEPLOY_ROLE_ARN }}
         run: |
           case "$TARGET" in
             global)
