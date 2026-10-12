@@ -14,6 +14,16 @@ on:
         description: Immutable Axoview Git SHA already published by the artifact workflow
         required: true
         type: string
+  workflow_call:
+    inputs:
+      environment:
+        description: Deployment environment
+        required: true
+        type: string
+      release_sha:
+        description: Immutable Axoview Git SHA already published by the artifact workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
