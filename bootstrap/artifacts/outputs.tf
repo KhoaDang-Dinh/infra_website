@@ -37,3 +37,13 @@ output "github_oidc_provider_arn" {
   description = "GitHub Actions OIDC provider used by workflow roles."
   value       = local.github_oidc_provider_arn
 }
+
+output "github_dev_deployer_role_arn" {
+  description = "Least-privilege IAM role assumed by the dev deployment workflow."
+  value       = aws_iam_role.deployer_dev.arn
+}
+
+output "github_prod_deployer_role_arn" {
+  description = "Least-privilege IAM role assumed by the production deployment workflow."
+  value       = aws_iam_role.deployer_prod.arn
+}

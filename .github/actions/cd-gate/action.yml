@@ -79,7 +79,6 @@ runs:
             ECR_REPOSITORY
             EKS_CLUSTER_NAME
             API_ORIGIN_DOMAIN
-            ALB_CERTIFICATE_ARN
             DATA_BUCKET
             DYNAMODB_TABLE
             COGNITO_USER_POOL_ID

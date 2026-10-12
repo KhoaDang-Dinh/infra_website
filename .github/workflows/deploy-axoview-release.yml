@@ -166,11 +166,6 @@ jobs:
             -e "s|__CONFIG_REVISION__|$CONFIG_REVISION|g" \
             deploy/k8s/axoview.yaml.tpl | kubectl apply -f -
 
-          sed \
-            -e "s|__API_ORIGIN_DOMAIN__|$API_ORIGIN_DOMAIN|g" \
-            -e "s|__ALB_CERTIFICATE_ARN__|$ALB_CERTIFICATE_ARN|g" \
-            deploy/k8s/ingress.yaml.tpl | kubectl apply -f -
-
           kubectl -n axoview rollout status deployment/axoview-api --timeout=5m
 
       - name: Verify backend deployment
@@ -181,7 +176,6 @@ jobs:
           kubectl -n axoview get deployment axoview-api
           kubectl -n axoview get pods -l app=axoview-api
           kubectl -n axoview get service axoview-api
-          kubectl -n axoview get ingress axoview-api
 
       - name: Smoke test backend origin
         shell: bash

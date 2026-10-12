@@ -85,12 +85,14 @@ metadata:
   name: axoview-api
   namespace: axoview
 spec:
+  type: NodePort
   selector:
     app: axoview-api
   ports:
     - name: http
       port: 80
       targetPort: http
+      nodePort: 30080
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
