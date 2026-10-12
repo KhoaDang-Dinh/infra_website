@@ -51,6 +51,7 @@ jobs:
           repository: KhoaDang-Dinh/axoview
           ref: ${{ inputs.app_sha != '' && inputs.app_sha || inputs.app_ref }}
           path: app
+          fetch-depth: 0
 
       - name: Resolve immutable application SHA
         id: app
