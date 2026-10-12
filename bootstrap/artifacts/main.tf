@@ -278,6 +278,102 @@ resource "aws_iam_role" "terraform_prod" {
   assume_role_policy = data.aws_iam_policy_document.github_prod_trust.json
 }
 
+resource "aws_iam_role" "deployer_dev" {
+  name               = "${var.project_name}-github-dev-deployer"
+  assume_role_policy = data.aws_iam_policy_document.github_dev_trust.json
+}
+
+resource "aws_iam_role" "deployer_prod" {
+  name               = "${var.project_name}-github-prod-deployer"
+  assume_role_policy = data.aws_iam_policy_document.github_prod_trust.json
+}
+
+data "aws_iam_policy_document" "deployer" {
+  for_each = {
+    dev  = aws_iam_role.deployer_dev.id
+    prod = aws_iam_role.deployer_prod.id
+  }
+
+  statement {
+    sid    = "ReadArtifactObjects"
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:ListBucket",
+      "s3:GetBucketLocation",
+    ]
+    resources = [
+      aws_s3_bucket.artifacts.arn,
+      "${aws_s3_bucket.artifacts.arn}/releases/*",
+      "arn:aws:s3:::${var.project_name}-${each.key}-frontend-*",
+      "arn:aws:s3:::${var.project_name}-${each.key}-frontend-*/*",
+    ]
+  }
+
+  statement {
+    sid    = "DeployFrontend"
+    effect = "Allow"
+    actions = [
+      "s3:PutObject",
+      "s3:DeleteObject",
+    ]
+    resources = [
+      "arn:aws:s3:::${var.project_name}-${each.key}-frontend-*/*",
+    ]
+  }
+
+  statement {
+    sid       = "InvalidateCloudFront"
+    effect    = "Allow"
+    actions   = ["cloudfront:CreateInvalidation"]
+    resources = ["arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"]
+  }
+
+  statement {
+    sid    = "ReadDeploymentParameters"
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:GetParametersByPath",
+    ]
+    resources = [
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/${each.key}/deployment/*",
+    ]
+  }
+
+  statement {
+    sid    = "DescribeEks"
+    effect = "Allow"
+    actions = [
+      "eks:DescribeCluster",
+      "eks:ListClusters",
+    ]
+    resources = ["arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.project_name}-${each.key}"]
+  }
+
+  statement {
+    sid    = "DescribeBackendImage"
+    effect = "Allow"
+    actions = [
+      "ecr:BatchGetImage",
+      "ecr:DescribeImages",
+    ]
+    resources = [aws_ecr_repository.backend.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "deployer" {
+  for_each = {
+    dev  = aws_iam_role.deployer_dev.id
+    prod = aws_iam_role.deployer_prod.id
+  }
+
+  name   = "${var.project_name}-${each.key}-deploy"
+  role   = each.value
+  policy = data.aws_iam_policy_document.deployer[each.key].json
+}
+
 resource "aws_iam_role_policy_attachment" "terraform_dev_power_user" {
   role       = aws_iam_role.terraform_dev.name
   policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
