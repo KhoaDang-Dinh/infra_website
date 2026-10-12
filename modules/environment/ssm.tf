@@ -1,0 +1,28 @@
+locals {
+  deployment_parameters = {
+    eks_cluster_name             = aws_eks_cluster.this.name
+    frontend_bucket              = aws_s3_bucket.frontend.bucket
+    cloudfront_distribution_id   = aws_cloudfront_distribution.this.id
+    public_base_url              = "https://${var.domain_name}"
+    api_origin_domain            = "origin.${var.domain_name}"
+    data_bucket                  = aws_s3_bucket.data.bucket
+    dynamodb_table               = aws_dynamodb_table.app.name
+    cognito_user_pool_id         = aws_cognito_user_pool.this.id
+    cognito_client_id            = aws_cognito_user_pool_client.spa.id
+    cognito_issuer               = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
+  }
+}
+
+resource "aws_ssm_parameter" "deployment" {
+  for_each = local.deployment_parameters
+
+  name  = "/${var.project_name}/${var.environment}/deployment/${each.key}"
+  type  = "String"
+  value = each.value
+
+  tags = {
+    Environment = var.environment
+    Project     = var.project_name
+    Contract    = "deployment"
+  }
+}
