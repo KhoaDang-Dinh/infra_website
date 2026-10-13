@@ -27,15 +27,9 @@ concurrency:
 
 jobs:
   apply:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
-      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      TF_VAR_aws_region: ${{ vars.AWS_REGION }}
-      TF_VAR_root_domain: ${{ vars.ROOT_DOMAIN }}
-      TF_VAR_artifact_bucket_name: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
-      TF_VAR_ecr_repository_name: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
-      TF_VAR_dev_allowed_ipv4_cidrs: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
 
     steps:
       - name: Enforce branch and production confirmation
@@ -64,35 +58,76 @@ jobs:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
 
-      - name: Select role and stack
+      - name: Discover bootstrap contract from SSM
         id: stack
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-          DEV_ROLE: ${{ vars.AWS_TERRAFORM_DEV_ROLE_ARN }}
-          PROD_ROLE: ${{ vars.AWS_TERRAFORM_PROD_ROLE_ARN }}
-          DEV_DEPLOY_ROLE: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
-          PROD_DEPLOY_ROLE: ${{ vars.AWS_PROD_DEPLOY_ROLE_ARN }}
         run: |
+          set -euo pipefail
+
+          test -n "$AWS_REGION" || {
+            echo "::error::Set only AWS_REGION as a repository variable."
+            exit 1
+          }
+
+          PREFIX="/axoview/bootstrap"
+          PARAMETERS="$(aws ssm get-parameters-by-path             --region "$AWS_REGION"             --path "$PREFIX/"             --recursive             --output json)"
+
+          value_for() {
+            jq -r --arg name "$PREFIX/$1"               '.Parameters[] | select(.Name == $name) | .Value'               <<<"$PARAMETERS" | head -n1
+          }
+
+          CONTRACT_REGION="$(value_for aws_region)"
+          STATE_BUCKET="$(value_for terraform_state_bucket)"
+          ARTIFACT_BUCKET="$(value_for artifact_bucket)"
+          ECR_REPOSITORY="$(value_for ecr_repository)"
+          ROOT_DOMAIN="$(value_for root_domain)"
+          DEV_CIDRS="$(value_for dev_allowed_ipv4_cidrs_json)"
+          DEV_TF_ROLE="$(value_for terraform_dev_role_arn)"
+          PROD_TF_ROLE="$(value_for terraform_prod_role_arn)"
+          DEV_DEPLOY_ROLE="$(value_for deployer_dev_role_arn)"
+          PROD_DEPLOY_ROLE="$(value_for deployer_prod_role_arn)"
+
+          test "$CONTRACT_REGION" = "$AWS_REGION" || {
+            echo "::error::Bootstrap region does not match AWS_REGION."
+            exit 1
+          }
+
           case "$TARGET" in
             global)
-              echo "dir=global/dns" >> "$GITHUB_OUTPUT"
-              echo "key=global/dns/terraform.tfstate" >> "$GITHUB_OUTPUT"
-              echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
+              DIR="global/dns"
+              KEY="global/dns/terraform.tfstate"
+              ROLE="$PROD_TF_ROLE"
+              DEPLOY_ROLE=""
               ;;
             dev)
-              echo "dir=envs/dev" >> "$GITHUB_OUTPUT"
-              echo "key=envs/dev/terraform.tfstate" >> "$GITHUB_OUTPUT"
-              echo "role=$DEV_ROLE" >> "$GITHUB_OUTPUT"
-              echo "deploy_role=$DEV_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+              DIR="envs/dev"
+              KEY="envs/dev/terraform.tfstate"
+              ROLE="$DEV_TF_ROLE"
+              DEPLOY_ROLE="$DEV_DEPLOY_ROLE"
               ;;
             prod)
-              echo "dir=envs/prod" >> "$GITHUB_OUTPUT"
-              echo "key=envs/prod/terraform.tfstate" >> "$GITHUB_OUTPUT"
-              echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
-              echo "deploy_role=$PROD_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+              DIR="envs/prod"
+              KEY="envs/prod/terraform.tfstate"
+              ROLE="$PROD_TF_ROLE"
+              DEPLOY_ROLE="$PROD_DEPLOY_ROLE"
               ;;
           esac
+
+          {
+            echo "TF_STATE_BUCKET=$STATE_BUCKET"
+            echo "TF_VAR_aws_region=$AWS_REGION"
+            echo "TF_VAR_root_domain=$ROOT_DOMAIN"
+            echo "TF_VAR_artifact_bucket_name=$ARTIFACT_BUCKET"
+            echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
+            echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_CIDRS"
+          } >> "$GITHUB_ENV"
+
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "role=$ROLE" >> "$GITHUB_OUTPUT"
+          echo "deploy_role=$DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v5
