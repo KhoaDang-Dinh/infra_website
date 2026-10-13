@@ -26,14 +26,3 @@ variable "github_application_repository" {
   type        = string
   default     = "KhoaDang-Dinh/axoview"
 }
-
-variable "root_domain" {
-  description = "Root DNS domain used by the global and environment stacks."
-  type        = string
-}
-
-variable "dev_allowed_ipv4_cidrs" {
-  description = "Optional IPv4 CIDRs allowed to reach dev CloudFront. Empty means no WAF IP allow-list."
-  type        = list(string)
-  default     = []
-}
