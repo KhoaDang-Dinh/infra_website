@@ -30,6 +30,8 @@ jobs:
     runs-on: self-hosted
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
+      ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
+      DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
 
     steps:
       - name: Enforce branch and production confirmation
@@ -66,10 +68,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -n "$AWS_REGION" || {
-            echo "::error::Set only AWS_REGION as a repository variable."
-            exit 1
-          }
+          for name in AWS_REGION ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON; do
+            test -n "${!name:-}" || {
+              echo "::error::Missing GitHub repository variable $name."
+              exit 1
+            }
+          done
 
           PREFIX="/axoview/bootstrap"
           PARAMETERS="$(aws ssm get-parameters-by-path             --region "$AWS_REGION"             --path "$PREFIX/"             --recursive             --output json)"
@@ -82,8 +86,6 @@ jobs:
           STATE_BUCKET="$(value_for terraform_state_bucket)"
           ARTIFACT_BUCKET="$(value_for artifact_bucket)"
           ECR_REPOSITORY="$(value_for ecr_repository)"
-          ROOT_DOMAIN="$(value_for root_domain)"
-          DEV_CIDRS="$(value_for dev_allowed_ipv4_cidrs_json)"
           DEV_TF_ROLE="$(value_for terraform_dev_role_arn)"
           PROD_TF_ROLE="$(value_for terraform_prod_role_arn)"
           DEV_DEPLOY_ROLE="$(value_for deployer_dev_role_arn)"
@@ -121,7 +123,7 @@ jobs:
             echo "TF_VAR_root_domain=$ROOT_DOMAIN"
             echo "TF_VAR_artifact_bucket_name=$ARTIFACT_BUCKET"
             echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
-            echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_CIDRS"
+            echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"
           } >> "$GITHUB_ENV"
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
