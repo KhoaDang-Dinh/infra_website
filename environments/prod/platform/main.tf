@@ -36,9 +36,9 @@ module "platform" {
   single_nat_gateway = false
 
   node_instance_types = ["t3.large"]
-  node_min_size        = 2
-  node_desired_size    = 2
-  node_max_size        = 6
+  node_min_size       = 2
+  node_desired_size   = 2
+  node_max_size       = 6
 
   public_base_url        = "https://${var.root_domain}"
   cognito_domain_prefix  = var.cognito_domain_prefix

@@ -48,7 +48,7 @@ module "eks" {
   enable_cluster_creator_admin_permissions = true
 
   addons = {
-    coredns = {}
+    coredns      = {}
     "kube-proxy" = {}
     "vpc-cni" = {
       before_compute = true
@@ -244,9 +244,9 @@ resource "aws_iam_role" "app_pod" {
 
 data "aws_iam_policy_document" "app_pod" {
   statement {
-    sid     = "DiagramObjects"
-    effect  = "Allow"
-    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    sid       = "DiagramObjects"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.data.arn}/workspaces/*"]
   }
 
