@@ -7,10 +7,8 @@ locals {
   deployment_environments  = toset(["dev", "prod"])
 
   bootstrap_parameters = {
-    aws_region                  = var.aws_region
-    root_domain                 = var.root_domain
-    dev_allowed_ipv4_cidrs_json = jsonencode(var.dev_allowed_ipv4_cidrs)
-    terraform_state_bucket      = aws_s3_bucket.terraform_state.bucket
+    aws_region             = var.aws_region
+    terraform_state_bucket = aws_s3_bucket.terraform_state.bucket
     artifact_bucket             = aws_s3_bucket.artifacts.bucket
     ecr_repository              = aws_ecr_repository.backend.name
     terraform_dev_role_arn      = aws_iam_role.terraform_dev.arn
