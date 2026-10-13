@@ -5,6 +5,19 @@ locals {
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
   deployment_environments  = toset(["dev", "prod"])
+
+  bootstrap_parameters = {
+    aws_region                  = var.aws_region
+    root_domain                 = var.root_domain
+    dev_allowed_ipv4_cidrs_json = jsonencode(var.dev_allowed_ipv4_cidrs)
+    terraform_state_bucket      = aws_s3_bucket.terraform_state.bucket
+    artifact_bucket             = aws_s3_bucket.artifacts.bucket
+    ecr_repository              = aws_ecr_repository.backend.name
+    terraform_dev_role_arn      = aws_iam_role.terraform_dev.arn
+    terraform_prod_role_arn     = aws_iam_role.terraform_prod.arn
+    deployer_dev_role_arn       = aws_iam_role.deployer_dev.arn
+    deployer_prod_role_arn      = aws_iam_role.deployer_prod.arn
+  }
 }
 
 resource "aws_s3_bucket" "artifacts" {
@@ -97,6 +110,19 @@ resource "aws_ecr_repository" "backend" {
 
   image_scanning_configuration {
     scan_on_push = true
+  }
+}
+
+resource "aws_ssm_parameter" "bootstrap" {
+  for_each = local.bootstrap_parameters
+
+  name  = "/${var.project_name}/bootstrap/${each.key}"
+  type  = "String"
+  value = each.value
+
+  tags = {
+    Project  = var.project_name
+    Contract = "bootstrap"
   }
 }
 
@@ -354,9 +380,12 @@ data "aws_iam_policy_document" "deployer" {
   }
 
   statement {
-    sid       = "InvalidateCloudFront"
-    effect    = "Allow"
-    actions   = ["cloudfront:CreateInvalidation"]
+    sid    = "ManageCloudFrontDeployment"
+    effect = "Allow"
+    actions = [
+      "cloudfront:CreateInvalidation",
+      "cloudfront:GetDistribution",
+    ]
     resources = ["arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"]
   }
 
@@ -378,7 +407,6 @@ data "aws_iam_policy_document" "deployer" {
     effect = "Allow"
     actions = [
       "eks:DescribeCluster",
-      "eks:ListClusters",
     ]
     resources = ["arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.project_name}-${each.key}"]
   }
@@ -540,4 +568,27 @@ resource "aws_iam_role_policy" "terraform_prod_state" {
   name   = "${var.project_name}-terraform-state"
   role   = aws_iam_role.terraform_prod.id
   policy = data.aws_iam_policy_document.terraform_state_prod.json
+}
+
+
+data "aws_iam_policy_document" "runner_discovery" {
+  statement {
+    sid    = "ReadBootstrapAndDevDeploymentContracts"
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:GetParametersByPath",
+    ]
+    resources = [
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/bootstrap/*",
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/dev/deployment/*",
+    ]
+  }
+}
+
+resource "aws_iam_policy" "runner_discovery" {
+  name        = "${var.project_name}-runner-discovery"
+  description = "Read-only SSM discovery policy for the self-hosted GitHub runner after bootstrap."
+  policy      = data.aws_iam_policy_document.runner_discovery.json
 }
