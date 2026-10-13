@@ -183,6 +183,11 @@ jobs:
 
           echo "role=$TF_ROLE" >> "$GITHUB_OUTPUT"
 
+      - name: Show OIDC claims and role trust
+        uses: ./.github/actions/oidc-diagnostics
+        with:
+          role-arn: ${{ steps.bootstrap.outputs.role }}
+
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v5
         with:

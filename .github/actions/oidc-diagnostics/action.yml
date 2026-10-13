@@ -1,0 +1,70 @@
+name: Show GitHub OIDC claims and role trust
+description: >-
+  Print the claims of the GitHub OIDC token this job would present to AWS
+  (never the token itself) next to the target role's trust policy, so a
+  "Not authorized to perform sts:AssumeRoleWithWebIdentity" failure shows
+  which field does not match. Never fails the job.
+
+inputs:
+  role-arn:
+    description: Role the next step will assume.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Show OIDC claims and role trust
+      shell: bash
+      env:
+        ROLE_ARN: ${{ inputs.role-arn }}
+      run: |
+        set +e
+
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "::warning::No OIDC token available: the workflow needs 'permissions: id-token: write'."
+          exit 0
+        fi
+
+        TOKEN="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value // empty')"
+        PAYLOAD="$(cut -d. -f2 <<<"$TOKEN" | tr '_-' '/+')"
+        while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do PAYLOAD="$PAYLOAD="; done
+        CLAIMS="$(base64 -d <<<"$PAYLOAD" 2>/dev/null)"
+        unset TOKEN PAYLOAD
+
+        echo "== Token claims this job presents"
+        jq '{iss, aud, sub, repository, ref, environment, job_workflow_ref}' <<<"$CLAIMS"
+
+        ROLE_ACCOUNT="$(cut -d: -f5 <<<"$ROLE_ARN")"
+        CALLER_ACCOUNT="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
+        echo "== Role: $ROLE_ARN"
+        echo "   role account: $ROLE_ACCOUNT, runner account: ${CALLER_ACCOUNT:-unknown}"
+
+        TRUST="$(aws iam get-role --role-name "${ROLE_ARN##*/}" \
+          --query Role.AssumeRolePolicyDocument --output json 2>/dev/null)"
+        if [ -z "$TRUST" ]; then
+          echo "   (runner identity cannot read the role's trust policy; compare by hand:"
+          echo "    aws iam get-role --role-name ${ROLE_ARN##*/} --query Role.AssumeRolePolicyDocument)"
+          exit 0
+        fi
+
+        echo "== Trust policy"
+        jq . <<<"$TRUST"
+
+        SUB="$(jq -r .sub <<<"$CLAIMS")"
+        ALLOWED="$(jq -r '[.Statement[].Condition.StringEquals["token.actions.githubusercontent.com:sub"]? // empty] | flatten | .[]' <<<"$TRUST")"
+        if grep -qxF "$SUB" <<<"$ALLOWED"; then
+          echo "sub matches the trust policy."
+        else
+          echo "::warning::Token sub '$SUB' is not in the trust policy's allowed subjects: $(tr '\n' ' ' <<<"$ALLOWED")"
+        fi
+
+        PROVIDER="$(jq -r '[.Statement[].Principal.Federated] | first' <<<"$TRUST")"
+        if aws iam get-open-id-connect-provider --open-id-connect-provider-arn "$PROVIDER" \
+             --query ClientIDList --output text >/dev/null 2>&1; then
+          echo "OIDC provider exists: $PROVIDER (client IDs: $(aws iam get-open-id-connect-provider \
+            --open-id-connect-provider-arn "$PROVIDER" --query ClientIDList --output text))"
+        else
+          echo "::warning::Trust policy names provider $PROVIDER, which this runner cannot find in the account."
+        fi
+        exit 0
