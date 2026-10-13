@@ -1,34 +1,21 @@
 # Deployment runbook
 
-## 1. Bootstrap AWS trust and shared artifact storage
+## 0. Required self-hosted EC2 runner
 
-Run once from a trusted AWS administrative shell:
+AWS workflows in this project are intended to run on the trusted self-hosted EC2 GitHub runner.
 
-```bash
-cd bootstrap/artifacts
-cp terraform.tfvars.example terraform.tfvars
-terraform init
-terraform plan
-terraform apply
-```
+Before deployment:
 
-If `token.actions.githubusercontent.com` already exists as an IAM OIDC provider in the account, set `github_oidc_provider_arn` instead of creating another provider.
+1. register the EC2 instance as a GitHub self-hosted runner;
+2. attach the bootstrap-capable EC2 instance profile;
+3. install the AWS CLI, Terraform, Docker, jq, git, Node.js, and kubectl as required by the workflows;
+4. make sure the runner is online in GitHub Actions.
 
-After apply, add these GitHub repository variables:
+The EC2 instance profile performs bootstrap and reads SSM discovery data. Normal infrastructure/application mutations then switch to GitHub OIDC roles.
 
-```text
-AWS_REGION
-AWS_ARTIFACT_PUBLISHER_ROLE_ARN
-AWS_TERRAFORM_DEV_ROLE_ARN
-AWS_TERRAFORM_PROD_ROLE_ARN
-AXOVIEW_ARTIFACT_BUCKET
-AXOVIEW_ECR_REPOSITORY
-TF_STATE_BUCKET
-ROOT_DOMAIN
-DEV_ALLOWED_IPV4_CIDRS_JSON
-```
+## 1. Configure operator inputs
 
-Example:
+Set these GitHub repository variables:
 
 ```text
 AWS_REGION=ap-southeast-1
@@ -36,9 +23,26 @@ ROOT_DOMAIN=example.com
 DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
 ```
 
-Use your actual public egress IP/CIDR for the dev allowlist.
+`DEV_ALLOWED_IPV4_CIDRS_JSON` is the user's/browser's public egress CIDR. It is not the self-hosted runner IP unless that runner is intentionally the browser/client.
 
-## 2. Create authoritative DNS
+## 2. Bootstrap AWS trust and shared artifact storage
+
+On the self-hosted EC2 runner:
+
+```bash
+cd bootstrap/artifacts
+cp terraform.tfvars.example terraform.tfvars
+# set aws_region only
+terraform init
+terraform plan
+terraform apply
+```
+
+If `token.actions.githubusercontent.com` already exists as an IAM OIDC provider in the account, set `github_oidc_provider_arn` instead of creating another provider.
+
+Bootstrap publishes generated identifiers and role ARNs under `/axoview/bootstrap/*` in SSM. Do not manually copy those generated values into GitHub variables.
+
+## 3. Create authoritative DNS
 
 From the `main` branch, run **Apply infrastructure** with target `global`.
 
@@ -46,7 +50,7 @@ Read the `name_servers` Terraform output and configure those four nameservers at
 
 If a hosted zone already exists, import it into the global Terraform state rather than creating a second zone.
 
-## 3. Create dev
+## 4. Create dev
 
 Merge the full-system infrastructure into `dev`.
 
@@ -64,7 +68,7 @@ The dev stack creates:
 - Pod Identity roles;
 - CloudWatch observability.
 
-## 4. Publish Axoview
+## 5. Publish Axoview
 
 Run **Publish Axoview artifacts** from the infra `dev` branch.
 
@@ -72,7 +76,7 @@ Until `Dockerfile.backend` is merged into Axoview `dev`, select the Axoview bran
 
 Record the full 40-character Axoview Git SHA from the workflow summary.
 
-## 5. Deploy dev
+## 6. Deploy dev
 
 Run **Deploy Axoview release** from infra `dev`:
 
@@ -92,7 +96,7 @@ The workflow:
 - smoke-tests `https://dev.<domain>/api/config`;
 - writes `promotions/dev.json` only after success.
 
-## 6. Promote to production
+## 7. Promote to production
 
 After dev is accepted, merge the same infrastructure into `main`.
 
@@ -113,7 +117,7 @@ confirm_prod=PROD
 
 The prod workflow refuses a release without the successful dev marker.
 
-## 7. Smoke checks
+## 8. Smoke checks
 
 ```text
 https://dev.<domain>/
@@ -127,7 +131,7 @@ https://<domain>/api/config
 
 The dev URLs are reachable only from the configured WAF allowlist.
 
-## 8. Current security boundary
+## 9. Current security boundary
 
 Cognito infrastructure exists, but Axoview does not yet validate Cognito JWTs. Do not treat the existence of the user pool as application authentication.
 
