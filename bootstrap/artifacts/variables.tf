@@ -26,3 +26,18 @@ variable "github_application_repository" {
   type        = string
   default     = "KhoaDang-Dinh/axoview"
 }
+
+variable "root_domain" {
+  description = "Root DNS domain used by the global and environment stacks."
+  type        = string
+}
+
+variable "dev_allowed_ipv4_cidrs" {
+  description = "IPv4 CIDRs allowed to reach the dev CloudFront distribution."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.dev_allowed_ipv4_cidrs) > 0
+    error_message = "dev_allowed_ipv4_cidrs must contain at least one CIDR."
+  }
+}
