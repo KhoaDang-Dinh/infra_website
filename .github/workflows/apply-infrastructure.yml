@@ -235,6 +235,11 @@ jobs:
           echo "role=$ROLE" >> "$GITHUB_OUTPUT"
           echo "deploy_role=$DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
 
+      - name: Show OIDC claims and role trust
+        uses: ./.github/actions/oidc-diagnostics
+        with:
+          role-arn: ${{ steps.stack.outputs.role }}
+
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v5
         with:
