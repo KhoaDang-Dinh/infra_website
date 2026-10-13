@@ -105,6 +105,44 @@ jobs:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
 
+      - name: Bootstrap AWS foundation when missing
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if aws ssm get-parameter             --name "/axoview/bootstrap/aws_region"             --region "$AWS_REGION" >/dev/null 2>&1; then
+            echo "Bootstrap contract already exists."
+            exit 0
+          fi
+
+          echo "Bootstrap contract missing; bootstrapping with the EC2 instance profile."
+
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          STATE_BUCKET="axoview-terraform-state-$ACCOUNT_ID-$AWS_REGION"
+          STATE_KEY="bootstrap/artifacts/terraform.tfstate"
+
+          cd bootstrap/artifacts
+
+          if aws s3api head-bucket --bucket "$STATE_BUCKET" >/dev/null 2>&1; then
+            aws s3 cp               "s3://$STATE_BUCKET/$STATE_KEY"               terraform.tfstate               --region "$AWS_REGION"               --only-show-errors || true
+          fi
+
+          export TF_VAR_aws_region="$AWS_REGION"
+
+          OIDC_ARN="$(aws iam list-open-id-connect-providers             --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn | [0]"             --output text)"
+
+          if [ -n "$OIDC_ARN" ] && [ "$OIDC_ARN" != "None" ]; then
+            export TF_VAR_github_oidc_provider_arn="$OIDC_ARN"
+          fi
+
+          terraform init -input=false
+          terraform plan -input=false -out=tfplan
+          terraform apply -input=false -auto-approve tfplan
+
+          aws s3 cp             terraform.tfstate             "s3://$STATE_BUCKET/$STATE_KEY"             --region "$AWS_REGION"             --only-show-errors
+
+          aws ssm get-parameter             --name "/axoview/bootstrap/aws_region"             --region "$AWS_REGION" >/dev/null
+
       - name: Discover bootstrap contract from SSM
         id: stack
         shell: bash
@@ -129,10 +167,20 @@ jobs:
           DEV_DEPLOY_ROLE="$(value_for deployer_dev_role_arn)"
           PROD_DEPLOY_ROLE="$(value_for deployer_prod_role_arn)"
 
-          test "$CONTRACT_REGION" = "$AWS_REGION" || {
-            echo "::error::Bootstrap region does not match AWS_REGION."
+          for pair in             "aws_region:$CONTRACT_REGION"             "terraform_state_bucket:$STATE_BUCKET"             "artifact_bucket:$ARTIFACT_BUCKET"             "ecr_repository:$ECR_REPOSITORY"             "terraform_dev_role_arn:$DEV_TF_ROLE"             "terraform_prod_role_arn:$PROD_TF_ROLE"             "deployer_dev_role_arn:$DEV_DEPLOY_ROLE"             "deployer_prod_role_arn:$PROD_DEPLOY_ROLE"
+          do
+            name="${pair%%:*}"
+            value="${pair#*:}"
+            if [ -z "$value" ] || [ "$value" = "null" ]; then
+              echo "::error::Missing bootstrap SSM parameter /axoview/bootstrap/$name."
+              exit 1
+            fi
+          done
+
+          if [ "$CONTRACT_REGION" != "$AWS_REGION" ]; then
+            echo "::error::Bootstrap region '$CONTRACT_REGION' does not match AWS_REGION '$AWS_REGION'."
             exit 1
-          }
+          fi
 
           case "$TARGET" in
             global)
