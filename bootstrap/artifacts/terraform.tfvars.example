@@ -1,9 +1,10 @@
-aws_region  = "ap-southeast-1"
-root_domain = "example.com"
+aws_region = "ap-southeast-1"
 
-# Required: the public IPv4 CIDR allowed to view the dev CloudFront site.
-dev_allowed_ipv4_cidrs = ["203.0.113.10/32"]
-
+# Root domain and dev viewer CIDRs are operator configuration.
+# Set them as GitHub repository variables instead:
+#   ROOT_DOMAIN
+#   DEV_ALLOWED_IPV4_CIDRS_JSON
+#
 # If token.actions.githubusercontent.com already exists in this AWS account,
 # provide its ARN here instead of creating a duplicate provider:
 #
