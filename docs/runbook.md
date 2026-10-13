@@ -149,3 +149,25 @@ Cognito PKCE frontend login
 -> conditional-version writes
 -> OpenTelemetry instrumentation
 ```
+
+## 10. Tear down
+
+Both destroy workflows run on the self-hosted runner, read the same
+`<TF_CONFIG_S3_URI>/<env>.tfvars` that apply used, and refuse to delete
+application data unless `allow_data_destroy=true`.
+
+| | Dev | Prod |
+|---|---|---|
+| Workflow | **Destroy dev infrastructure** | **Destroy prod infrastructure** |
+| Run from | `dev` | `main` |
+| Confirmation | `DESTROY DEV` | `DESTROY PROD` |
+| Extra gate | `dev` environment rules | `prod` environment rules (add required reviewers) |
+| S3 config | optional | required (`TF_CONFIG_S3_URI` with `prod.tfvars`) |
+
+The prod workflow switches off the ALB's deletion protection only after the
+confirmation, data check and a deletes-only destroy plan have all passed. If the
+destroy then fails partway, re-run it; the protection stays off until the next apply.
+
+Always preserved: the Route 53 zone (`global/dns` has `prevent_destroy`; deleting it
+would change the registrar nameservers), the Terraform state and artifact buckets,
+ECR images, and the GitHub OIDC/IAM bootstrap. Rebuild with **Apply infrastructure**.

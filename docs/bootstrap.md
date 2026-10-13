@@ -40,7 +40,7 @@ aws s3 cp config/dev.tfvars.example    s3://my-config-bucket/axoview/dev.tfvars
 aws s3 cp config/prod.tfvars.example   s3://my-config-bucket/axoview/prod.tfvars
 ```
 
-- **Apply infrastructure** and **Destroy dev infrastructure** download
+- **Apply infrastructure** and both **Destroy** workflows download
   `<TF_CONFIG_S3_URI>/<target>.tfvars` after assuming the Terraform role and pass
   it to `terraform plan`. The file wins over the GitHub variables for anything it sets.
 - Only `AWS_REGION` stays required in GitHub. A missing file fails the run.
