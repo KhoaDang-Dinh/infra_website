@@ -75,15 +75,24 @@ docs/                  operating documentation
 
 ## First deployment
 
-1. Apply `bootstrap/artifacts` from a trusted local AWS administrator session.
-2. Add the bootstrap outputs as GitHub repository variables.
-3. Apply `global/dns` from `main`.
-4. At the registrar, replace the domain nameservers with the four Route 53 nameservers.
-5. Merge infrastructure to `dev` and apply the dev stack.
-6. Publish an Axoview Git SHA.
-7. Deploy that SHA to dev and verify the smoke test.
-8. Promote infrastructure to `main`.
-9. Deploy the same SHA to prod.
+> **Runner requirement:** AWS bootstrap, infrastructure apply/destroy, and Axoview AWS deployment are designed to run on the trusted self-hosted EC2 GitHub runner. The EC2 instance profile is used only for bootstrap/SSM discovery; mutating workflow steps then assume GitHub OIDC roles.
+
+Configure these GitHub repository variables before normal automation:
+
+```text
+AWS_REGION=ap-southeast-1
+ROOT_DOMAIN=example.com
+DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
+```
+
+`DEV_ALLOWED_IPV4_CIDRS_JSON` is the public egress CIDR of the **human/browser that must access dev**, not the EC2 runner IP.
+
+1. On the trusted EC2 runner, apply `bootstrap/artifacts` using its bootstrap-capable instance profile.
+2. Bootstrap writes generated bucket names and GitHub OIDC role ARNs to `/axoview/bootstrap/*` in SSM.
+3. Apply `global/dns` and set the returned Route 53 nameservers at the registrar.
+4. From `dev`, run **Apply infrastructure** with target `dev`.
+5. Axoview `dev` deploys the exact green SHA through its own AWS deployment workflow.
+6. Verify the dev site from an IP included in `DEV_ALLOWED_IPV4_CIDRS_JSON`.
 
 See [docs/runbook.md](docs/runbook.md).
 
