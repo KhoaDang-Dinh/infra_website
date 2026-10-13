@@ -53,6 +53,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          for name in AWS_REGION ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON; do
+            test -n "${!name:-}" || {
+              echo "::error::Missing GitHub repository variable $name."
+              exit 1
+            }
+          done
       - name: Ensure self-hosted runner prerequisites
         shell: bash
         run: |
@@ -88,13 +94,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          for name in AWS_REGION ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON; do
-            test -n "${!name:-}" || {
-              echo "::error::Missing GitHub repository variable $name."
-              exit 1
-            }
-          done
 
           PREFIX="/axoview/bootstrap"
           PARAMETERS="$(aws ssm get-parameters-by-path             --region "$AWS_REGION"             --path "$PREFIX/"             --recursive             --output json)"
