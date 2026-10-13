@@ -1,0 +1,2 @@
+# Upload as <TF_CONFIG_S3_URI>/global.tfvars
+root_domain = "example.com"

@@ -25,6 +25,8 @@ DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
 
 `DEV_ALLOWED_IPV4_CIDRS_JSON` is the user's/browser's public egress CIDR. It is not the self-hosted runner IP unless that runner is intentionally the browser/client.
 
+Or keep these in tfvars files in your own bucket via `TF_CONFIG_S3_URI`; see [bootstrap.md](bootstrap.md#optional-terraform-config-files-in-your-own-s3-bucket).
+
 ## 2. Bootstrap AWS trust and shared artifact storage
 
 On the self-hosted EC2 runner:

@@ -32,6 +32,8 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
       DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+      # Optional S3 folder with global.tfvars / dev.tfvars / prod.tfvars.
+      TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
 
     steps:
       - name: Enforce branch and production confirmation
@@ -61,9 +63,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in AWS_REGION ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON; do
+          # With TF_CONFIG_S3_URI set, root_domain and dev_allowed_ipv4_cidrs
+          # may come from the S3 tfvars file instead of GitHub variables.
+          required="AWS_REGION"
+          if [ -z "${TF_CONFIG_S3_URI:-}" ]; then
+            required="$required ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON"
+          fi
+          for name in $required; do
             test -n "${!name:-}" || {
-              echo "::error::Missing GitHub repository variable $name."
+              echo "::error::Missing GitHub repository variable $name (or set TF_CONFIG_S3_URI and put it in the tfvars file)."
               exit 1
             }
           done
@@ -208,10 +216,12 @@ jobs:
           {
             echo "TF_STATE_BUCKET=$STATE_BUCKET"
             echo "TF_VAR_aws_region=$AWS_REGION"
-            echo "TF_VAR_root_domain=$ROOT_DOMAIN"
             echo "TF_VAR_artifact_bucket_name=$ARTIFACT_BUCKET"
             echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
-            echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"
+            # Only when set: an empty TF_VAR_ list fails to parse, and the
+            # S3 tfvars file may provide these instead.
+            if [ -n "$ROOT_DOMAIN" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN"; fi
+            if [ -n "$DEV_ALLOWED_IPV4_CIDRS_JSON" ]; then echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"; fi
           } >> "$GITHUB_ENV"
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
@@ -224,6 +234,12 @@ jobs:
         with:
           role-to-assume: ${{ steps.stack.outputs.role }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform config from S3
+        uses: ./.github/actions/terraform-config
+        with:
+          config-uri: ${{ env.TF_CONFIG_S3_URI }}
+          target: ${{ inputs.target }}
 
       - name: Terraform init
         working-directory: ${{ steps.stack.outputs.dir }}
