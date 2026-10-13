@@ -22,10 +22,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Approval gate only: waits on the GitHub `dev` environment's protection
+  # rules and touches no AWS. It is a separate job because a job that declares
+  # an environment gets an OIDC subject of repo:...:environment:dev, while the
+  # Terraform role trusts only repo:...:ref:refs/heads/dev.
+  approve:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - run: echo "Destroy approved for dev."
+
   destroy:
+    needs: approve
     runs-on: self-hosted
     timeout-minutes: 90
-    environment: dev
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
