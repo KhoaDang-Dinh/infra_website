@@ -57,6 +57,36 @@ jobs:
             exit 1
           fi
 
+      - name: Validate operator GitHub variables
+        shell: bash
+        run: |
+          set -euo pipefail
+      - name: Ensure self-hosted runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if ! command -v unzip >/dev/null 2>&1; then
+            if command -v dnf >/dev/null 2>&1; then
+              sudo dnf install -y unzip
+            elif command -v yum >/dev/null 2>&1; then
+              sudo yum install -y unzip
+            elif command -v apt-get >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo apt-get install -y unzip
+            else
+              echo "::error::unzip is required by hashicorp/setup-terraform and no supported package manager was found."
+              exit 1
+            fi
+          fi
+
+          for cmd in unzip aws jq git; do
+            command -v "$cmd" >/dev/null 2>&1 || {
+              echo "::error::Required self-hosted runner command is missing: $cmd"
+              exit 1
+            }
+          done
+
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
 
