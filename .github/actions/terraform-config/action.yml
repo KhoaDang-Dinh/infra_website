@@ -1,0 +1,82 @@
+name: Load Terraform config from S3
+description: >-
+  Download the operator tfvars file for one stack from S3 and make every
+  later `terraform plan` in the job use it. Does nothing when no URI is set.
+
+inputs:
+  config-uri:
+    description: S3 folder holding <target>.tfvars files, e.g. s3://my-bucket/config (the TF_CONFIG_S3_URI variable). Empty skips loading.
+    required: false
+    default: ""
+  target:
+    description: Stack name, which is also the file name without extension (global, dev or prod).
+    required: true
+
+outputs:
+  loaded:
+    description: "true when a config file was downloaded and applied."
+    value: ${{ steps.load.outputs.loaded }}
+
+runs:
+  using: composite
+  steps:
+    - name: Load ${{ inputs.target }}.tfvars from S3
+      id: load
+      shell: bash
+      env:
+        CONFIG_URI: ${{ inputs.config-uri }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "$CONFIG_URI" ]; then
+          echo "TF_CONFIG_S3_URI is not set; using GitHub variables only."
+          echo "loaded=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        case "$CONFIG_URI" in
+          s3://?*) ;;
+          *) echo "::error::TF_CONFIG_S3_URI must look like s3://bucket/prefix (got '$CONFIG_URI')."; exit 1 ;;
+        esac
+
+        case "$TARGET" in
+          global|dev|prod) ;;
+          *) echo "::error::Unknown Terraform target '$TARGET'."; exit 1 ;;
+        esac
+
+        SOURCE="${CONFIG_URI%/}/$TARGET.tfvars"
+        BUCKET="${SOURCE#s3://}"; KEY="${BUCKET#*/}"; BUCKET="${BUCKET%%/*}"
+        FILE="$RUNNER_TEMP/axoview-$TARGET.tfvars"
+
+        if ! VERSION_ID="$(aws s3api head-object --bucket "$BUCKET" --key "$KEY" \
+              --query 'VersionId' --output text 2>/dev/null)"; then
+          echo "::error::$SOURCE does not exist or this role cannot read it. Upload it with: aws s3 cp $TARGET.tfvars $SOURCE"
+          exit 1
+        fi
+
+        aws s3 cp "$SOURCE" "$FILE" --only-show-errors
+
+        # These come from the SSM bootstrap contract and the workflow itself.
+        # Letting the file override them could point Terraform at another
+        # region, bucket or deploy role, so the file may not set them.
+        RESERVED='aws_region|artifact_bucket_name|ecr_repository_name|deployment_role_arn|release_sha'
+        if grep -nE "^[[:space:]]*\"?($RESERVED)\"?[[:space:]]*=" "$FILE"; then
+          echo "::error::$SOURCE sets a workflow-owned variable (above). Remove it; it is discovered from SSM."
+          exit 1
+        fi
+
+        # -var-file outranks TF_VAR_* environment values, so the file wins over
+        # GitHub variables for anything it sets.
+        echo "TF_CLI_ARGS_plan=-var-file=$FILE" >> "$GITHUB_ENV"
+        echo "loaded=true" >> "$GITHUB_OUTPUT"
+
+        # shellcheck disable=SC2016  # backticks are literal Markdown
+        {
+          echo "### Terraform config"
+          echo
+          printf -- '- Source: `%s`\n' "$SOURCE"
+          printf -- '- S3 version: `%s`\n' "$VERSION_ID"
+          printf -- '- SHA-256: `%s`\n' "$(sha256sum "$FILE" | cut -d' ' -f1)"
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "Loaded $SOURCE (version $VERSION_ID)."
