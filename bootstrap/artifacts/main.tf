@@ -7,14 +7,14 @@ locals {
   deployment_environments  = toset(["dev", "prod"])
 
   bootstrap_parameters = {
-    aws_region             = var.aws_region
-    terraform_state_bucket = aws_s3_bucket.terraform_state.bucket
-    artifact_bucket             = aws_s3_bucket.artifacts.bucket
-    ecr_repository              = aws_ecr_repository.backend.name
-    terraform_dev_role_arn      = aws_iam_role.terraform_dev.arn
-    terraform_prod_role_arn     = aws_iam_role.terraform_prod.arn
-    deployer_dev_role_arn       = aws_iam_role.deployer_dev.arn
-    deployer_prod_role_arn      = aws_iam_role.deployer_prod.arn
+    aws_region              = var.aws_region
+    terraform_state_bucket  = aws_s3_bucket.terraform_state.bucket
+    artifact_bucket         = aws_s3_bucket.artifacts.bucket
+    ecr_repository          = aws_ecr_repository.backend.name
+    terraform_dev_role_arn  = aws_iam_role.terraform_dev.arn
+    terraform_prod_role_arn = aws_iam_role.terraform_prod.arn
+    deployer_dev_role_arn   = aws_iam_role.deployer_dev.arn
+    deployer_prod_role_arn  = aws_iam_role.deployer_prod.arn
   }
 }
 
@@ -326,7 +326,7 @@ data "aws_iam_policy_document" "github_deploy_trust" {
       values = each.key == "dev" ? [
         "repo:${var.github_repository}:environment:dev",
         "repo:${var.github_application_repository}:environment:dev",
-      ] : [
+        ] : [
         "repo:${var.github_repository}:environment:prod",
       ]
     }
@@ -582,6 +582,15 @@ data "aws_iam_policy_document" "runner_discovery" {
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/bootstrap/*",
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/dev/deployment/*",
     ]
+  }
+
+  # Lets Apply infrastructure confirm the roles named in the contract still
+  # exist before skipping bootstrap. Read-only.
+  statement {
+    sid       = "VerifyGitHubRolesExist"
+    effect    = "Allow"
+    actions   = ["iam:GetRole"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-github-*"]
   }
 }
 

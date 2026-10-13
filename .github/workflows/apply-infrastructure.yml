@@ -120,12 +120,40 @@ jobs:
         run: |
           set -euo pipefail
 
-          if aws ssm get-parameter             --name "/axoview/bootstrap/aws_region"             --region "$AWS_REGION" >/dev/null 2>&1; then
-            echo "Bootstrap contract already exists."
+          # The contract alone is not proof: if the roles it names were
+          # deleted, every OIDC login fails with "Not authorized to perform
+          # sts:AssumeRoleWithWebIdentity". Re-bootstrap when any is missing.
+          NEED_BOOTSTRAP=false
+          if ! aws ssm get-parameter --name "/axoview/bootstrap/aws_region" \
+               --region "$AWS_REGION" >/dev/null 2>&1; then
+            echo "Bootstrap contract missing."
+            NEED_BOOTSTRAP=true
+          else
+            for key in terraform_dev_role_arn terraform_prod_role_arn deployer_dev_role_arn deployer_prod_role_arn; do
+              ROLE_ARN="$(aws ssm get-parameter --name "/axoview/bootstrap/$key" \
+                --region "$AWS_REGION" --query Parameter.Value --output text 2>/dev/null || true)"
+              if [ -z "$ROLE_ARN" ] || [ "$ROLE_ARN" = "None" ]; then
+                echo "Contract has no $key."
+                NEED_BOOTSTRAP=true
+                continue
+              fi
+              if ERR="$(aws iam get-role --role-name "${ROLE_ARN##*/}" 2>&1 >/dev/null)"; then
+                echo "Role exists: ${ROLE_ARN##*/}"
+              elif grep -q NoSuchEntity <<<"$ERR"; then
+                echo "::warning::Contract names ${ROLE_ARN##*/}, but that role does not exist."
+                NEED_BOOTSTRAP=true
+              else
+                echo "::warning::Cannot verify ${ROLE_ARN##*/} (runner lacks iam:GetRole); assuming it exists."
+              fi
+            done
+          fi
+
+          if [ "$NEED_BOOTSTRAP" != "true" ]; then
+            echo "Bootstrap contract and roles already exist."
             exit 0
           fi
 
-          echo "Bootstrap contract missing; bootstrapping with the EC2 instance profile."
+          echo "Bootstrapping with the EC2 instance profile."
 
           ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
           STATE_BUCKET="axoview-terraform-state-$ACCOUNT_ID-$AWS_REGION"
