@@ -64,26 +64,35 @@ jobs:
         run: |
           set -euo pipefail
 
-          if ! command -v unzip >/dev/null 2>&1; then
+          missing=0
+          for cmd in unzip aws jq git curl; do
+            command -v "$cmd" >/dev/null 2>&1 || missing=1
+          done
+
+          if [ "$missing" -ne 0 ]; then
             if command -v dnf >/dev/null 2>&1; then
-              sudo dnf install -y unzip
+              sudo dnf install -y unzip awscli jq git curl
             elif command -v yum >/dev/null 2>&1; then
-              sudo yum install -y unzip
+              sudo yum install -y unzip awscli jq git curl
             elif command -v apt-get >/dev/null 2>&1; then
               sudo apt-get update
-              sudo apt-get install -y unzip
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y unzip awscli jq git curl
             else
-              echo "::error::unzip is required by hashicorp/setup-terraform and no supported package manager was found."
+              echo "::error::Self-hosted runner is missing required tools and no supported package manager was found."
               exit 1
             fi
           fi
 
-          for cmd in unzip aws jq git; do
+          for cmd in unzip aws jq git curl; do
             command -v "$cmd" >/dev/null 2>&1 || {
-              echo "::error::Required self-hosted runner command is missing: $cmd"
+              echo "::error::Required self-hosted runner command is still missing after installation: $cmd"
               exit 1
             }
           done
+
+          aws --version
+          jq --version
+          git --version
 
       - uses: actions/checkout@v4
 
