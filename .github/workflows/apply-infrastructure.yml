@@ -153,6 +153,12 @@ jobs:
 
           aws ssm get-parameter             --name "/axoview/bootstrap/aws_region"             --region "$AWS_REGION" >/dev/null
 
+          # Roles and trust policies created just now take a short while to
+          # reach STS; assuming them immediately fails with "Not authorized to
+          # perform sts:AssumeRoleWithWebIdentity". Only on a fresh bootstrap.
+          echo "Waiting 60s for new IAM roles to propagate to STS."
+          sleep 60
+
       - name: Discover bootstrap contract from SSM
         id: stack
         shell: bash

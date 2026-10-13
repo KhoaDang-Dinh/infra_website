@@ -37,10 +37,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Approval gate only: waits on the GitHub `prod` environment's protection
+  # rules and touches no AWS. It is a separate job because a job that declares
+  # an environment gets an OIDC subject of repo:...:environment:prod, while the
+  # Terraform role trusts only repo:...:ref:refs/heads/main.
+  approve:
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - run: echo "Destroy approved for prod."
+
   destroy:
+    needs: approve
     runs-on: self-hosted
     timeout-minutes: 120
-    environment: prod
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
