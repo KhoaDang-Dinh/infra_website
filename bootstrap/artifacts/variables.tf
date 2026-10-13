@@ -33,11 +33,7 @@ variable "root_domain" {
 }
 
 variable "dev_allowed_ipv4_cidrs" {
-  description = "IPv4 CIDRs allowed to reach the dev CloudFront distribution."
+  description = "Optional IPv4 CIDRs allowed to reach dev CloudFront. Empty means no WAF IP allow-list."
   type        = list(string)
-
-  validation {
-    condition     = length(var.dev_allowed_ipv4_cidrs) > 0
-    error_message = "dev_allowed_ipv4_cidrs must contain at least one CIDR."
-  }
+  default     = []
 }
