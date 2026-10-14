@@ -113,6 +113,11 @@ jobs:
           git --version
 
       - uses: actions/checkout@v4
+
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
