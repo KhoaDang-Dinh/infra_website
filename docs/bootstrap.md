@@ -1,6 +1,9 @@
 # Bootstrap
 
-The bootstrap stack is the only Terraform layer that starts from local state.
+The bootstrap stack is the only Terraform layer that does not keep its state in the
+bucket it creates. **Apply infrastructure** stores it in your own bucket instead, under
+`<TF_CONFIG_S3_URI>/bootstrap/` (see below). Run by hand from a trusted shell, it still
+uses local state.
 
 ## Where bootstrap runs
 
@@ -50,6 +53,32 @@ aws s3 cp config/prod.tfvars.example   s3://my-config-bucket/axoview/prod.tfvars
   works with no extra policy. A bucket in another account needs a bucket policy that
   grants `s3:GetObject` to both `axoview-github-terraform-*` roles. Turn on bucket
   versioning: the run summary records the S3 version and SHA-256 of the file it used.
+
+### Bootstrap state and completion marker
+
+With `TF_CONFIG_S3_URI=s3://my-config-bucket/axoview`, bootstrap uses:
+
+```text
+s3://my-config-bucket/axoview/bootstrap/artifacts/terraform.tfstate   Terraform state (S3 backend, lock file)
+s3://my-config-bucket/axoview/bootstrap/complete.json                 written only after a successful bootstrap
+```
+
+**Apply infrastructure** skips bootstrap only when `complete.json` exists, the SSM
+contract exists, and every GitHub role it names exists. Otherwise it runs bootstrap
+again. Because the state is in your bucket from the first resource onwards, a failed
+bootstrap resumes where it stopped instead of leaving untracked buckets and roles.
+
+- `TF_CONFIG_S3_URI` is **required** whenever bootstrap has to run.
+- State written by older versions under `axoview-terraform-state-<account>-<region>/bootstrap/`
+  is copied to the new location automatically the first time.
+- The EC2 role needs, during bootstrap: `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`
+  on `my-config-bucket/axoview/bootstrap/*`, plus `s3:ListBucket` and `s3:GetBucketLocation`
+  on `my-config-bucket`.
+- After bootstrap, the `axoview-runner-discovery` policy includes read access to
+  `complete.json` and `s3:ListBucket` on the bucket, so the check keeps working
+  once the strong bootstrap policy is detached.
+- To force a full re-bootstrap, delete `complete.json`. Never delete the state file
+  while the resources it tracks still exist.
 
 ## What bootstrap creates
 

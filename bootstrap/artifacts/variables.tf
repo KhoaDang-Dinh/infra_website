@@ -26,3 +26,14 @@ variable "github_application_repository" {
   type        = string
   default     = "KhoaDang-Dinh/axoview"
 }
+
+variable "config_s3_uri" {
+  description = "Operator-owned S3 URI (the TF_CONFIG_S3_URI GitHub variable). Bootstrap keeps its state and completion marker under <uri>/bootstrap/; when set, the runner-discovery policy may read the marker."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.config_s3_uri == null || can(regex("^s3://[^/]+", var.config_s3_uri))
+    error_message = "config_s3_uri must look like s3://bucket or s3://bucket/prefix."
+  }
+}

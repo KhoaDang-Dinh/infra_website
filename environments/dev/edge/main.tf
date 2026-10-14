@@ -35,7 +35,7 @@ module "edge" {
 
 locals {
   deployment_parameters = {
-    frontend_bucket             = module.edge.frontend_bucket_name
+    frontend_bucket            = module.edge.frontend_bucket_name
     cloudfront_distribution_id = module.edge.cloudfront_distribution_id
   }
 }

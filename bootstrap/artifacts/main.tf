@@ -4,17 +4,21 @@ locals {
   ecr_repository_name  = "${var.project_name}-backend"
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
-  deployment_environments  = toset(["dev", "prod"])
+
+  # "bucket/prefix" of the operator config bucket, or null when unset.
+  config_s3_path          = var.config_s3_uri == null ? null : trimsuffix(trimprefix(var.config_s3_uri, "s3://"), "/")
+  config_bucket           = local.config_s3_path == null ? null : split("/", local.config_s3_path)[0]
+  deployment_environments = toset(["dev", "prod"])
 
   bootstrap_parameters = {
-    aws_region             = var.aws_region
-    terraform_state_bucket = aws_s3_bucket.terraform_state.bucket
-    artifact_bucket             = aws_s3_bucket.artifacts.bucket
-    ecr_repository              = aws_ecr_repository.backend.name
-    terraform_dev_role_arn      = aws_iam_role.terraform_dev.arn
-    terraform_prod_role_arn     = aws_iam_role.terraform_prod.arn
-    deployer_dev_role_arn       = aws_iam_role.deployer_dev.arn
-    deployer_prod_role_arn      = aws_iam_role.deployer_prod.arn
+    aws_region              = var.aws_region
+    terraform_state_bucket  = aws_s3_bucket.terraform_state.bucket
+    artifact_bucket         = aws_s3_bucket.artifacts.bucket
+    ecr_repository          = aws_ecr_repository.backend.name
+    terraform_dev_role_arn  = aws_iam_role.terraform_dev.arn
+    terraform_prod_role_arn = aws_iam_role.terraform_prod.arn
+    deployer_dev_role_arn   = aws_iam_role.deployer_dev.arn
+    deployer_prod_role_arn  = aws_iam_role.deployer_prod.arn
   }
 }
 
@@ -326,7 +330,7 @@ data "aws_iam_policy_document" "github_deploy_trust" {
       values = each.key == "dev" ? [
         "repo:${var.github_repository}:environment:dev",
         "repo:${var.github_application_repository}:environment:dev",
-      ] : [
+        ] : [
         "repo:${var.github_repository}:environment:prod",
       ]
     }
@@ -582,6 +586,38 @@ data "aws_iam_policy_document" "runner_discovery" {
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/bootstrap/*",
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/dev/deployment/*",
     ]
+  }
+
+  # Lets Apply infrastructure confirm the roles named in the contract still
+  # exist before skipping bootstrap. Read-only.
+  statement {
+    sid       = "VerifyGitHubRolesExist"
+    effect    = "Allow"
+    actions   = ["iam:GetRole"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-github-*"]
+  }
+
+  # Apply infrastructure skips bootstrap only when this marker exists.
+  dynamic "statement" {
+    for_each = local.config_s3_path == null ? [] : [local.config_s3_path]
+    content {
+      sid       = "ReadBootstrapMarker"
+      effect    = "Allow"
+      actions   = ["s3:GetObject"]
+      resources = ["arn:aws:s3:::${statement.value}/bootstrap/complete.json"]
+    }
+  }
+
+  # Without ListBucket, S3 answers a missing marker with 403 instead of 404,
+  # and the workflow cannot tell "not bootstrapped" from "no access".
+  dynamic "statement" {
+    for_each = local.config_bucket == null ? [] : [local.config_bucket]
+    content {
+      sid       = "ListConfigBucket"
+      effect    = "Allow"
+      actions   = ["s3:ListBucket"]
+      resources = ["arn:aws:s3:::${statement.value}"]
+    }
   }
 }
 
