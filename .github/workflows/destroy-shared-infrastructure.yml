@@ -72,6 +72,12 @@ jobs:
       prod_tf_role: ${{ steps.contract.outputs.prod_tf_role }}
       global_present: ${{ steps.states.outputs.global_present }}
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
+
       - name: Enforce branch and confirmation
         shell: bash
         env:
@@ -173,6 +179,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
@@ -257,6 +267,10 @@ jobs:
       DNS_DESTROYED: ${{ needs.destroy-global.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
 
       - uses: hashicorp/setup-terraform@v3
         with:

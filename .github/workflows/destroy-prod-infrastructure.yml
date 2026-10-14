@@ -119,6 +119,10 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
@@ -247,14 +251,29 @@ jobs:
         run: |
           set -euo pipefail
 
+          # 0 = exists, 1 = gone; any other error stops the run instead of
+          # being mistaken for "gone".
+          exists_or_fail() {
+            local err
+            if [ "$1" = bucket ]; then
+              err="$(aws s3api head-bucket --bucket "$2" 2>&1 >/dev/null)" && return 0
+              grep -qE '\(404\)|Not Found|NoSuchBucket' <<<"$err" && return 1
+            else
+              err="$(aws dynamodb describe-table --table-name "$2" 2>&1 >/dev/null)" && return 0
+              grep -q 'ResourceNotFoundException' <<<"$err" && return 1
+            fi
+            echo "::error::Cannot check $1 $2: $err"
+            exit 1
+          }
+
           S3_ITEMS=0
-          if [ -n "$DATA_BUCKET" ] && aws s3api head-bucket --bucket "$DATA_BUCKET" >/dev/null 2>&1; then
+          if [ -n "$DATA_BUCKET" ] && exists_or_fail bucket "$DATA_BUCKET"; then
             S3_ITEMS="$(aws s3api list-object-versions --bucket "$DATA_BUCKET" --max-items 1 --output json \
               | jq '([.Versions[]?, .DeleteMarkers[]?] | length)')"
           fi
 
           DDB_ITEMS=0
-          if [ -n "$DYNAMODB_TABLE" ] && aws dynamodb describe-table --table-name "$DYNAMODB_TABLE" >/dev/null 2>&1; then
+          if [ -n "$DYNAMODB_TABLE" ] && exists_or_fail table "$DYNAMODB_TABLE"; then
             DDB_ITEMS="$(aws dynamodb scan --table-name "$DYNAMODB_TABLE" --select COUNT --limit 1 --query Count --output text)"
           fi
 
@@ -321,9 +340,18 @@ jobs:
           purge_versioned_bucket() {
             local bucket="$1" versions payload count
 
-            if [ -z "$bucket" ] || ! aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
-              echo "Skipping bucket '${bucket:-<never created>}': not in state or already deleted."
+            if [ -z "$bucket" ]; then
+              echo "Skipping a bucket that was never created."
               return 0
+            fi
+            local err
+            if ! err="$(aws s3api head-bucket --bucket "$bucket" 2>&1 >/dev/null)"; then
+              if grep -qE '\(404\)|Not Found|NoSuchBucket' <<<"$err"; then
+                echo "Skipping bucket $bucket: already deleted."
+                return 0
+              fi
+              echo "::error::Cannot check bucket $bucket: $err"
+              return 1
             fi
             while true; do
               versions="$(aws s3api list-object-versions \
