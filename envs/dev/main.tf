@@ -1,6 +1,18 @@
+# Published by global/dns (Apply infrastructure, target=global). Looked up
+# by ID, not by name, so duplicate zones for the domain cannot match twice.
+data "aws_ssm_parameter" "route53_zone_id" {
+  name = "/axoview/global/route53_zone_id"
+}
+
 data "aws_route53_zone" "root" {
-  name         = var.root_domain
-  private_zone = false
+  zone_id = nonsensitive(data.aws_ssm_parameter.route53_zone_id.value)
+
+  lifecycle {
+    postcondition {
+      condition     = trimsuffix(self.name, ".") == var.root_domain
+      error_message = "The hosted zone published by global/dns is for ${self.name}, not root_domain ${var.root_domain}. Re-apply target=global with the same ROOT_DOMAIN."
+    }
+  }
 }
 
 module "environment" {

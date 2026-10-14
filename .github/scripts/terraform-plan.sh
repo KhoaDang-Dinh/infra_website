@@ -19,8 +19,12 @@ TEXT="$(sed -E 's/^(│|╷|╵) ?//' "$ERR_FILE" | grep -v '^[[:space:]]*$' | h
 [ -n "$TEXT" ] || TEXT="terraform plan exited with $rc and printed no error text; see the step log."
 
 HINT=""
-if grep -q 'no matching Route ?53 Hosted Zone\|no matching Route53Zone\|Route 53 Hosted Zone' <<<"$TEXT"; then
-  HINT="The Route 53 hosted zone for root_domain does not exist yet. It is created by Apply infrastructure with target=global, which runs from main: promote dev to main, run target=global there, then re-run this. Also check that ROOT_DOMAIN is spelled exactly like the zone."
+if grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
+  HINT="Several hosted zones share the domain name. Run Apply infrastructure target=global from main: it adopts the zone the domain is delegated to, removes an empty duplicate Terraform created, and publishes the zone ID that the environments use."
+elif grep -q 'route53_zone_id' <<<"$TEXT" && grep -qi 'ParameterNotFound\|couldn.t find\|not found' <<<"$TEXT"; then
+  HINT="global/dns has not published /axoview/global/route53_zone_id yet. Run Apply infrastructure target=global from main first."
+elif grep -q 'no matching Route ?53 Hosted Zone\|no matching Route 53 Hosted Zone' <<<"$TEXT"; then
+  HINT="The Route 53 hosted zone for root_domain does not exist yet. Run Apply infrastructure target=global from main first, and check that ROOT_DOMAIN is spelled exactly like the zone."
 elif grep -q 'dev_allowed_ipv4_cidrs' <<<"$TEXT"; then
   HINT="DEV_ALLOWED_IPV4_CIDRS_JSON must be a JSON list of CIDRs, e.g. [\"203.0.113.10/32\"]."
 elif grep -qi 'AccessDenied\|not authorized to perform' <<<"$TEXT"; then

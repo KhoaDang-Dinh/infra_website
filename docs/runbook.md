@@ -48,11 +48,19 @@ Bootstrap publishes generated identifiers and role ARNs under `/axoview/bootstra
 
 ## 3. Create authoritative DNS
 
-From the `main` branch, run **Apply infrastructure** with target `global`.
+From the `main` branch, run **Apply infrastructure** with target `global`. It
+publishes the zone ID to SSM (`/axoview/global/route53_zone_id`); the dev and prod
+stacks look the zone up by that ID, never by name.
 
-Read the `name_servers` Terraform output and configure those four nameservers at the external registrar. The registrar remains the registrar; Route 53 becomes authoritative DNS.
-
-If a hosted zone already exists, import it into the global Terraform state rather than creating a second zone.
+- **The domain already has a public hosted zone:** it is adopted, not duplicated.
+  Terraform only references it and never deletes it. When several zones share the
+  name, the one the domain is delegated to (checked against public DNS) wins, or the
+  one named by the optional GitHub variable `ROUTE53_ZONE_ID`.
+- **An earlier run created a duplicate:** it is deleted only if Terraform created it,
+  it still holds only NS/SOA records, and public DNS (or `ROUTE53_ZONE_ID`) confirms
+  the other zone is the delegated one. Otherwise the run stops and asks for `ROUTE53_ZONE_ID`.
+- **No zone yet:** Terraform creates one (with `prevent_destroy`). Read the
+  `name_servers` output and set those four nameservers at the registrar.
 
 ## 4. Create dev
 
@@ -188,22 +196,40 @@ Cognito PKCE frontend login
 
 ## 10. Tear down
 
-Both destroy workflows run on the self-hosted runner, read the same
-`<TF_CONFIG_S3_URI>/<env>.tfvars` that apply used, and refuse to delete
-application data unless `allow_data_destroy=true`.
+Teardown has two levels: an environment, or everything the environments share.
+All destroy workflows run on the self-hosted runner and plan with the inputs the
+last apply used (`<target>.tfvars` if you keep one, else `applied/<target>.tfvars.json`,
+else GitHub variables).
 
-| | Dev | Prod |
-|---|---|---|
-| Workflow | **Destroy dev infrastructure** | **Destroy prod infrastructure** |
-| Run from | `dev` | `main` |
-| Confirmation | `DESTROY DEV` | `DESTROY PROD` |
-| Extra gate | `dev` environment rules | `prod` environment rules (add required reviewers) |
-| S3 config | optional | required (`TF_CONFIG_S3_URI` with `prod.tfvars`) |
+| | Dev | Prod | Shared |
+|---|---|---|---|
+| Workflow | **Destroy dev infrastructure** | **Destroy prod infrastructure** | **Destroy shared infrastructure** |
+| Deletes | `envs/dev` | `envs/prod` | bootstrap (OIDC roles, runner-discovery policy, state bucket, artifact bucket, ECR, SSM contract); the Route 53 zone only with `destroy_dns_zone` |
+| Run from | `dev` | `main` | `main` |
+| Confirmation | `DESTROY DEV` | `DESTROY PROD` | `DESTROY SHARED` |
+| Gate | `dev` environment rules | `prod` environment rules | `prod` environment rules |
+| Refuses when | app data exists (unless `allow_data_destroy`) | same | dev or prod still has resources; releases exist (unless `allow_release_artifacts_destroy`) |
+| Identity | dev Terraform role (OIDC) | prod Terraform role (OIDC) | zone: prod Terraform role; bootstrap: EC2 instance profile |
 
 The prod workflow switches off the ALB's deletion protection only after the
 confirmation, data check and a deletes-only destroy plan have all passed. If the
 destroy then fails partway, re-run it; the protection stays off until the next apply.
 
-Always preserved: the Route 53 zone (`global/dns` has `prevent_destroy`; deleting it
-would change the registrar nameservers), the Terraform state and artifact buckets,
-ECR images, and the GitHub OIDC/IAM bootstrap. Rebuild with **Apply infrastructure**.
+### Destroying everything
+
+1. **Destroy dev infrastructure** from `dev`, then **Destroy prod infrastructure** from `main`.
+2. Attach the bootstrap policy to the EC2 role. The shared destroy deletes the OIDC
+   roles, so it runs as the instance profile, not over OIDC.
+3. **Destroy shared infrastructure** from `main`.
+   - With `destroy_dns_zone=false` (default) the hosted zone stays, so the registrar
+     nameservers keep working. Its Terraform state is copied to
+     `<TF_CONFIG_S3_URI>/bootstrap/preserved/global-dns.terraform.tfstate` before
+     the state bucket is deleted. After the next bootstrap, copy it back to
+     `s3://<new state bucket>/global/dns/terraform.tfstate` before applying `target=global`.
+   - With `destroy_dns_zone=true` the zone is deleted; `prevent_destroy` is lifted
+     for that run only. Route 53 refuses while the zone has records other than NS/SOA.
+   - The GitHub OIDC provider is deleted only if bootstrap created it.
+
+Always kept: your `TF_CONFIG_S3_URI` bucket (tfvars, applied records, bootstrap state),
+the EC2 runner and its role. Rebuild with **Apply infrastructure** (target `dev`, from `dev`):
+bootstrap runs again automatically because the completion marker is removed.

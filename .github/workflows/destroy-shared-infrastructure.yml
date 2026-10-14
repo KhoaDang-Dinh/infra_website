@@ -1,0 +1,435 @@
+name: Destroy shared infrastructure
+
+# Tears down what dev and prod share, after both environments are gone:
+#
+#   bootstrap/artifacts  GitHub OIDC roles (and the OIDC provider if bootstrap
+#                        created it), runner-discovery policy, Terraform state
+#                        bucket, release artifact bucket, ECR repository and
+#                        images, SSM bootstrap contract.
+#   global/dns           the zone-ID contract, and the Route 53 hosted zone only
+#                        with destroy_dns_zone and only if Terraform created it
+#                        (an adopted zone is never deleted).
+#
+# Order and guards:
+#   1. approve           waits on the GitHub `prod` environment's rules.
+#   2. preflight         main branch, typed confirmation, both environment
+#                        states empty, release artifacts only with
+#                        allow_release_artifacts_destroy.
+#   3. destroy-global    optional; prod Terraform role over OIDC.
+#   4. destroy-bootstrap EC2 instance profile (needs the bootstrap policy
+#                        attached), because it deletes the OIDC roles.
+#
+# Kept: your TF_CONFIG_S3_URI bucket (tfvars, applied records, bootstrap
+# state, and the global DNS state when the zone is kept), the EC2 runner and
+# its role. Rebuild with Apply infrastructure.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type DESTROY SHARED to confirm
+        required: true
+        type: string
+      destroy_dns_zone:
+        description: Also delete the Route 53 hosted zone (the registrar nameservers stop working)
+        required: false
+        default: false
+        type: boolean
+      allow_release_artifacts_destroy:
+        description: Also delete published releases (artifact bucket objects and ECR images)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-shared
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
+  TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
+
+jobs:
+  # Approval gate only; no AWS access.
+  approve:
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - run: echo "Shared infrastructure destroy approved."
+
+  preflight:
+    needs: approve
+    runs-on: self-hosted
+    outputs:
+      state_bucket: ${{ steps.contract.outputs.state_bucket }}
+      artifact_bucket: ${{ steps.contract.outputs.artifact_bucket }}
+      ecr_repository: ${{ steps.contract.outputs.ecr_repository }}
+      prod_tf_role: ${{ steps.contract.outputs.prod_tf_role }}
+      global_present: ${{ steps.states.outputs.global_present }}
+    steps:
+      - name: Enforce branch and confirmation
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Shared infrastructure destroy must run from infra_website/main."
+            exit 1
+          fi
+          if [ "$CONFIRM" != "DESTROY SHARED" ]; then
+            echo "::error::Destroy requires the exact confirmation text: DESTROY SHARED"
+            exit 1
+          fi
+          test -n "${AWS_REGION:-}" || { echo "::error::Missing GitHub variable AWS_REGION."; exit 1; }
+          test -n "${TF_CONFIG_S3_URI:-}" || { echo "::error::Missing GitHub variable TF_CONFIG_S3_URI (bootstrap state lives there)."; exit 1; }
+          for cmd in aws jq; do
+            command -v "$cmd" >/dev/null || { echo "::error::Runner is missing $cmd."; exit 1; }
+          done
+
+      - name: Discover bootstrap contract from SSM
+        id: contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="/axoview/bootstrap"
+          PARAMS="$(aws ssm get-parameters-by-path --region "$AWS_REGION" --path "$PREFIX/" --recursive --output json)"
+          value_for() { jq -r --arg n "$PREFIX/$1" '.Parameters[] | select(.Name == $n) | .Value' <<<"$PARAMS" | head -n1; }
+
+          STATE_BUCKET="$(value_for terraform_state_bucket)"
+          if [ -z "$STATE_BUCKET" ]; then
+            echo "::error::No bootstrap contract in SSM ($PREFIX). Nothing shared is deployed, or it was already destroyed."
+            exit 1
+          fi
+          {
+            echo "state_bucket=$STATE_BUCKET"
+            echo "artifact_bucket=$(value_for artifact_bucket)"
+            echo "ecr_repository=$(value_for ecr_repository)"
+            echo "prod_tf_role=$(value_for terraform_prod_role_arn)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Require both environments to be destroyed
+        id: states
+        shell: bash
+        env:
+          STATE_BUCKET: ${{ steps.contract.outputs.state_bucket }}
+        run: |
+          set -euo pipefail
+
+          # managed <key>: number of managed resources in a state object (0 if absent).
+          managed() {
+            if aws s3api head-object --bucket "$STATE_BUCKET" --key "$1" >/dev/null 2>&1; then
+              aws s3 cp "s3://$STATE_BUCKET/$1" - | jq '[.resources[]? | select(.mode == "managed")] | length'
+            else
+              echo 0
+            fi
+          }
+
+          blocked=0
+          for env in dev prod; do
+            n="$(managed "envs/$env/terraform.tfstate")"
+            if [ "$n" -gt 0 ]; then
+              echo "::error::The $env environment still has $n managed resources. Run Destroy $env infrastructure first."
+              blocked=1
+            fi
+          done
+          [ "$blocked" -eq 0 ]
+
+          n="$(managed "global/dns/terraform.tfstate")"
+          echo "global_present=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "Environments are empty. Global DNS stack resources: $n."
+
+      - name: Guard published releases
+        if: ${{ !inputs.allow_release_artifacts_destroy }}
+        shell: bash
+        env:
+          ARTIFACT_BUCKET: ${{ steps.contract.outputs.artifact_bucket }}
+          ECR_REPOSITORY: ${{ steps.contract.outputs.ecr_repository }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016  # `[]` is a JMESPath literal
+          RELEASES="$(aws s3api list-objects-v2 --bucket "$ARTIFACT_BUCKET" --prefix releases/ --max-items 1 \
+            --query 'length(Contents || `[]`)' --output text 2>/dev/null || echo 0)"
+          IMAGES="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --max-items 1 \
+            --query 'length(imageIds)' --output text 2>/dev/null || echo 0)"
+          if [ "${RELEASES:-0}" != "0" ] || [ "${IMAGES:-0}" != "0" ]; then
+            echo "::error::Published releases exist (artifact objects: ${RELEASES}, ECR images: ${IMAGES})."
+            echo "::error::Re-run with allow_release_artifacts_destroy=true if they may be deleted."
+            exit 1
+          fi
+
+  destroy-global:
+    needs: preflight
+    if: ${{ inputs.destroy_dns_zone && needs.preflight.outputs.global_present == 'true' }}
+    runs-on: self-hosted
+    timeout-minutes: 30
+    env:
+      TF_STATE_BUCKET: ${{ needs.preflight.outputs.state_bucket }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ needs.preflight.outputs.prod_tf_role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Provide stack inputs
+        shell: bash
+        run: |
+          echo "TF_VAR_aws_region=$AWS_REGION" >> "$GITHUB_ENV"
+          if [ -n "${ROOT_DOMAIN:-}" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN" >> "$GITHUB_ENV"; fi
+
+      - name: Load Terraform config
+        uses: ./.github/actions/terraform-config
+        with:
+          config-uri: ${{ env.TF_CONFIG_S3_URI }}
+          target: global
+          use-applied: "true"
+
+      # The zone carries prevent_destroy so no routine run can delete it.
+      # This run was confirmed for exactly that, so lift it in this checkout only.
+      - name: Allow the zone to be destroyed in this run
+        working-directory: global/dns
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Flip the flag in place; deleting the whole lifecycle block would
+          # also cut into the data source's postcondition block.
+          sed -i 's/prevent_destroy *= *true/prevent_destroy = false/' main.tf
+          if grep -q 'prevent_destroy *= *true' main.tf; then
+            echo "::error::Could not lift prevent_destroy in global/dns/main.tf."
+            exit 1
+          fi
+
+      - name: Terraform init
+        working-directory: global/dns
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=global/dns/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="use_lockfile=true"
+
+      - name: Terraform destroy plan
+        working-directory: global/dns
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -destroy -out=destroy.tfplan
+          terraform show -json destroy.tfplan > destroy-plan.json
+          CHANGES="$(jq '[.resource_changes[]? | select((.change.actions | index("create")) or (.change.actions | index("update")))] | length' destroy-plan.json)"
+          if [ "$CHANGES" -ne 0 ]; then
+            echo "::error::Destroy plan unexpectedly contains create/update actions."
+            exit 1
+          fi
+
+      - name: Terraform destroy
+        working-directory: global/dns
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! terraform apply -input=false -auto-approve destroy.tfplan; then
+            echo "::error::Zone delete failed. Route 53 refuses to delete a zone that still has records other than NS/SOA; remove those records (or destroy the environments first) and re-run."
+            exit 1
+          fi
+          test -z "$(terraform state list)"
+
+  destroy-bootstrap:
+    needs: [preflight, destroy-global]
+    # Runs when the zone is kept (destroy-global skipped) or was destroyed.
+    if: ${{ always() && needs.preflight.result == 'success' && (needs.destroy-global.result == 'success' || needs.destroy-global.result == 'skipped') }}
+    runs-on: self-hosted
+    timeout-minutes: 60
+    env:
+      STATE_BUCKET: ${{ needs.preflight.outputs.state_bucket }}
+      ARTIFACT_BUCKET: ${{ needs.preflight.outputs.artifact_bucket }}
+      ECR_REPOSITORY: ${{ needs.preflight.outputs.ecr_repository }}
+      DNS_DESTROYED: ${{ needs.destroy-global.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Locate bootstrap state
+        id: boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          BOOT_PATH="${TF_CONFIG_S3_URI#s3://}"; BOOT_PATH="${BOOT_PATH%/}/bootstrap"
+          CFG_BUCKET="${BOOT_PATH%%/*}"
+          BOOT_PREFIX="${BOOT_PATH#*/}"
+          CFG_REGION="$(aws s3api get-bucket-location --bucket "$CFG_BUCKET" \
+            --query LocationConstraint --output text 2>/dev/null || echo "$AWS_REGION")"
+          case "$CFG_REGION" in None|null|"") CFG_REGION="us-east-1" ;; EU) CFG_REGION="eu-west-1" ;; esac
+          {
+            echo "cfg_bucket=$CFG_BUCKET"
+            echo "boot_prefix=$BOOT_PREFIX"
+            echo "cfg_region=$CFG_REGION"
+          } >> "$GITHUB_OUTPUT"
+          aws s3api head-object --bucket "$CFG_BUCKET" --key "$BOOT_PREFIX/artifacts/terraform.tfstate" >/dev/null || {
+            echo "::error::No bootstrap state at s3://$CFG_BUCKET/$BOOT_PREFIX/artifacts/terraform.tfstate; Terraform cannot destroy what it does not track."
+            exit 1
+          }
+
+      # The zone is kept, but its Terraform state lives in the state bucket
+      # this job deletes. Keep a copy in your bucket so the zone stays managed.
+      - name: Preserve global DNS state
+        if: ${{ needs.preflight.outputs.global_present == 'true' && env.DNS_DESTROYED != 'true' }}
+        shell: bash
+        env:
+          CFG_BUCKET: ${{ steps.boot.outputs.cfg_bucket }}
+          BOOT_PREFIX: ${{ steps.boot.outputs.boot_prefix }}
+        run: |
+          set -euo pipefail
+          DEST="s3://$CFG_BUCKET/$BOOT_PREFIX/preserved/global-dns.terraform.tfstate"
+          aws s3 cp "s3://$STATE_BUCKET/global/dns/terraform.tfstate" "$DEST" --only-show-errors
+          echo "::notice::Kept the hosted zone. Its state was copied to $DEST; after the next bootstrap, copy it back to s3://<new state bucket>/global/dns/terraform.tfstate before applying target=global."
+
+      - name: Detach runner-discovery policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          POLICY_ARN="arn:aws:iam::$ACCOUNT_ID:policy/axoview-runner-discovery"
+          aws iam get-policy --policy-arn "$POLICY_ARN" >/dev/null 2>&1 || { echo "Policy not present."; exit 0; }
+          for name in $(aws iam list-entities-for-policy --policy-arn "$POLICY_ARN" --query 'PolicyRoles[].RoleName' --output text); do
+            aws iam detach-role-policy --role-name "$name" --policy-arn "$POLICY_ARN"
+            echo "Detached from role $name"
+          done
+          for name in $(aws iam list-entities-for-policy --policy-arn "$POLICY_ARN" --query 'PolicyUsers[].UserName' --output text); do
+            aws iam detach-user-policy --user-name "$name" --policy-arn "$POLICY_ARN"
+          done
+          for name in $(aws iam list-entities-for-policy --policy-arn "$POLICY_ARN" --query 'PolicyGroups[].GroupName' --output text); do
+            aws iam detach-group-policy --group-name "$name" --policy-arn "$POLICY_ARN"
+          done
+
+      - name: Empty buckets and ECR repository
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          purge_versioned_bucket() {
+            local bucket="$1" page payload
+            aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1 || return 0
+            while true; do
+              page="$(aws s3api list-object-versions --bucket "$bucket" --max-items 1000 --output json)"
+              payload="$(jq -c '{Objects: ([.Versions[]?, .DeleteMarkers[]?] | map({Key, VersionId})), Quiet: true}' <<<"$page")"
+              [ "$(jq '.Objects | length' <<<"$payload")" -eq 0 ] && break
+              aws s3api delete-objects --bucket "$bucket" --delete "$payload" >/dev/null
+            done
+            echo "Emptied s3://$bucket"
+          }
+
+          purge_versioned_bucket "$STATE_BUCKET"
+          purge_versioned_bucket "$ARTIFACT_BUCKET"
+
+          if aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            while true; do
+              IDS="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --max-items 100 --query imageIds --output json)"
+              [ "$(jq 'length' <<<"$IDS")" -eq 0 ] && break
+              aws ecr batch-delete-image --repository-name "$ECR_REPOSITORY" --image-ids "$IDS" >/dev/null
+            done
+            echo "Emptied ECR repository $ECR_REPOSITORY"
+          fi
+
+      - name: Terraform init
+        working-directory: bootstrap/artifacts
+        env:
+          CFG_BUCKET: ${{ steps.boot.outputs.cfg_bucket }}
+          BOOT_PREFIX: ${{ steps.boot.outputs.boot_prefix }}
+          CFG_REGION: ${{ steps.boot.outputs.cfg_region }}
+        run: |
+          printf 'terraform {\n  backend "s3" {}\n}\n' > backend_s3.tf
+          terraform init -input=false -reconfigure \
+            -backend-config="bucket=$CFG_BUCKET" \
+            -backend-config="key=$BOOT_PREFIX/artifacts/terraform.tfstate" \
+            -backend-config="region=$CFG_REGION" \
+            -backend-config="use_lockfile=true"
+
+      - name: Terraform destroy plan
+        working-directory: bootstrap/artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TF_VAR_aws_region="$AWS_REGION"
+          export TF_VAR_config_s3_uri="$TF_CONFIG_S3_URI"
+
+          # Destroy the GitHub OIDC provider only if bootstrap created it;
+          # one that existed before stays, so other repositories keep working.
+          if ! terraform state list | grep -qF 'aws_iam_openid_connect_provider.github[0]'; then
+            OIDC_ARN="$(aws iam list-open-id-connect-providers \
+              --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn | [0]" --output text)"
+            if [ -n "$OIDC_ARN" ] && [ "$OIDC_ARN" != "None" ]; then
+              export TF_VAR_github_oidc_provider_arn="$OIDC_ARN"
+            fi
+          fi
+
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -destroy -out=destroy.tfplan
+          terraform show -json destroy.tfplan > destroy-plan.json
+          CHANGES="$(jq '[.resource_changes[]? | select((.change.actions | index("create")) or (.change.actions | index("update")))] | length' destroy-plan.json)"
+          if [ "$CHANGES" -ne 0 ]; then
+            echo "::error::Destroy plan unexpectedly contains create/update actions."
+            exit 1
+          fi
+          DELETES="$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' destroy-plan.json)"
+          echo "Terraform plans to delete $DELETES shared resources."
+          echo "deletes=$DELETES" >> "$GITHUB_ENV"
+
+      - name: Terraform destroy
+        working-directory: bootstrap/artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! terraform apply -input=false -auto-approve destroy.tfplan; then
+            echo "::error::Bootstrap destroy failed. Its state is in your bucket, so re-running resumes. Check that the EC2 role has the bootstrap policy attached."
+            exit 1
+          fi
+          REMAINING="$(terraform state list)"
+          if [ -n "$REMAINING" ]; then
+            echo "::error::Bootstrap state still lists resources:"
+            echo "$REMAINING"
+            exit 1
+          fi
+
+      - name: Clear the bootstrap marker
+        shell: bash
+        env:
+          CFG_BUCKET: ${{ steps.boot.outputs.cfg_bucket }}
+          BOOT_PREFIX: ${{ steps.boot.outputs.boot_prefix }}
+        run: |
+          set -euo pipefail
+          aws s3api delete-object --bucket "$CFG_BUCKET" --key "$BOOT_PREFIX/complete.json" >/dev/null || true
+          if aws ssm get-parameter --name /axoview/bootstrap/aws_region --region "$AWS_REGION" >/dev/null 2>&1; then
+            echo "::error::SSM bootstrap contract still exists after destroy."
+            exit 1
+          fi
+
+      - name: Summary
+        if: ${{ always() }}
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          ZONE: ${{ env.DNS_DESTROYED == 'true' && 'deleted' || 'kept' }}
+        run: |
+          # shellcheck disable=SC2016
+          {
+            printf '## Shared infrastructure destroy (%s)\n\n' "$JOB_STATUS"
+            printf -- '- Bootstrap resources deleted: `%s`\n' "${deletes:-0}"
+            printf -- '- Terraform state bucket, artifact bucket, ECR: `%s`, `%s`, `%s`\n' "$STATE_BUCKET" "$ARTIFACT_BUCKET" "$ECR_REPOSITORY"
+            printf -- '- Route 53 hosted zone: %s\n' "$ZONE"
+            printf -- '- Kept: `%s` (tfvars, applied records, bootstrap state), the EC2 runner and its role\n' "$TF_CONFIG_S3_URI"
+            echo
+            echo "Rebuild with **Apply infrastructure** (target dev, from dev); bootstrap runs again automatically."
+          } >> "$GITHUB_STEP_SUMMARY"
