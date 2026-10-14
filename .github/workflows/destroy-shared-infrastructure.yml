@@ -1,34 +1,31 @@
 name: Destroy shared infrastructure
 
-# Tears down what dev and prod share, after both environments are gone. It is
-# the build in reverse, each layer by the identity that built it:
+# Tears down the foundation that dev and prod share, after both environments
+# are gone. It is the build in reverse, with the same identity, state, backend
+# and inputs (.github/scripts/foundation.sh):
 #
-#   build:    bootstrap (EC2 role) -> global/dns (prod OIDC role) -> dev/prod
-#   destroy:  dev/prod -> global/dns (prod OIDC role) -> bootstrap (EC2 role)
+#   build   (Apply infrastructure, EC2 role):  bootstrap -> global DNS -> env
+#   destroy (env workflows, then this one):    env -> global DNS -> bootstrap
 #
-#   global/dns           the zone-ID contract. The Route 53 hosted zone is kept
-#                        unless destroy_dns_zone: a zone Terraform created is
-#                        dropped from the state, and the next Apply target=global
-#                        adopts it again with the same zone-resolution logic as
-#                        the build. An adopted zone is never deleted.
-#   bootstrap/artifacts  GitHub OIDC roles (and the OIDC provider if bootstrap
-#                        created it), runner-discovery policy, Terraform state
-#                        bucket, release artifact bucket, ECR repository and
-#                        images, SSM bootstrap contract. Same script, state,
-#                        backend and inputs as the build (bootstrap-foundation.sh).
+#   global DNS   the zone-ID contract. The Route 53 hosted zone is kept unless
+#                destroy_dns_zone: a zone Terraform created is dropped from the
+#                state, and the next build adopts it again with the same
+#                zone-resolution logic. An adopted zone is never deleted.
+#   bootstrap    GitHub OIDC roles (and the OIDC provider if bootstrap created
+#                it), runner-discovery policy, Terraform state bucket, release
+#                artifact bucket, ECR repository and images, SSM contract.
 #
 # Order and guards:
-#   1. approve           waits on the GitHub `prod` environment's rules.
-#   2. preflight         main branch, typed confirmation, both environment
-#                        states empty, release artifacts only with
-#                        allow_release_artifacts_destroy.
-#   3. destroy-global    prod Terraform role over OIDC.
-#   4. destroy-bootstrap EC2 instance profile (needs the bootstrap policy
-#                        attached), because it deletes the OIDC roles.
+#   1. approve      waits on the GitHub `prod` environment's rules.
+#   2. preflight    main branch, typed confirmation, both environment states
+#                   empty, release artifacts only with
+#                   allow_release_artifacts_destroy.
+#   3. foundation   EC2 instance profile (needs the bootstrap policy attached):
+#                   global DNS, then bootstrap.
 #
-# Kept: your TF_CONFIG_S3_URI bucket (tfvars, applied records, bootstrap state
-# file), the hosted zone unless destroy_dns_zone, the EC2 runner and its role.
-# Rebuild with Apply infrastructure.
+# Kept: your TF_CONFIG_S3_URI bucket (tfvars, applied records, the foundation's
+# empty state files), the hosted zone unless destroy_dns_zone, the EC2 runner
+# and its role. Rebuild with Apply infrastructure.
 
 on:
   workflow_dispatch:
@@ -48,9 +45,9 @@ on:
         default: false
         type: boolean
 
+# No OIDC: every AWS call runs as the EC2 instance profile, like the build.
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: terraform-shared
@@ -76,8 +73,6 @@ jobs:
       state_bucket: ${{ steps.contract.outputs.state_bucket }}
       artifact_bucket: ${{ steps.contract.outputs.artifact_bucket }}
       ecr_repository: ${{ steps.contract.outputs.ecr_repository }}
-      prod_tf_role: ${{ steps.contract.outputs.prod_tf_role }}
-      global_present: ${{ steps.states.outputs.global_present }}
     steps:
       - uses: actions/checkout@v4
 
@@ -123,11 +118,9 @@ jobs:
             echo "state_bucket=$STATE_BUCKET"
             echo "artifact_bucket=$(value_for artifact_bucket)"
             echo "ecr_repository=$(value_for ecr_repository)"
-            echo "prod_tf_role=$(value_for terraform_prod_role_arn)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Require both environments to be destroyed
-        id: states
         shell: bash
         env:
           STATE_BUCKET: ${{ steps.contract.outputs.state_bucket }}
@@ -152,10 +145,7 @@ jobs:
             fi
           done
           [ "$blocked" -eq 0 ]
-
-          n="$(managed "global/dns/terraform.tfstate")"
-          echo "global_present=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "Environments are empty. Global DNS stack resources: $n."
+          echo "Environments are empty."
 
       - name: Guard published releases
         if: ${{ !inputs.allow_release_artifacts_destroy }}
@@ -176,131 +166,10 @@ jobs:
             exit 1
           fi
 
-  destroy-global:
+  foundation:
     needs: preflight
-    if: ${{ needs.preflight.outputs.global_present == 'true' }}
-    runs-on: self-hosted
-    timeout-minutes: 30
-    outputs:
-      zone: ${{ steps.zone.outputs.zone }}
-    env:
-      TF_STATE_BUCKET: ${{ needs.preflight.outputs.state_bucket }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Ensure official AWS CLI v2
-        shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
-
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
-
-      - name: Configure AWS credentials with GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v5
-        with:
-          role-to-assume: ${{ needs.preflight.outputs.prod_tf_role }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: Provide stack inputs
-        shell: bash
-        run: |
-          echo "TF_VAR_aws_region=$AWS_REGION" >> "$GITHUB_ENV"
-          if [ -n "${ROOT_DOMAIN:-}" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN" >> "$GITHUB_ENV"; fi
-
-      # Same inputs the global apply used (including existing_zone_id when
-      # the zone was adopted).
-      - name: Load Terraform config
-        uses: ./.github/actions/terraform-config
-        with:
-          config-uri: ${{ env.TF_CONFIG_S3_URI }}
-          target: global
-          use-applied: "true"
-
-      - name: Terraform init
-        working-directory: global/dns
-        run: |
-          terraform init -input=false \
-            -backend-config="bucket=$TF_STATE_BUCKET" \
-            -backend-config="key=global/dns/terraform.tfstate" \
-            -backend-config="region=$AWS_REGION" \
-            -backend-config="use_lockfile=true"
-
-      # Keep the zone by default. A zone Terraform created leaves the state
-      # untouched in AWS; the next Apply target=global finds it (public
-      # delegation, or the only zone with that name) and adopts it, exactly
-      # as it adopts any existing zone. Delete it only when asked, and only
-      # if Terraform created it.
-      - name: Keep or release the hosted zone
-        id: zone
-        working-directory: global/dns
-        shell: bash
-        env:
-          DESTROY_DNS_ZONE: ${{ inputs.destroy_dns_zone }}
-        run: |
-          set -euo pipefail
-          ADDRESS="$(terraform state list | grep -E '^aws_route53_zone\.this(\[0\])?$' | head -n1 || true)"
-          ZONE_ID="$(terraform show -json | jq -r '[.. | objects | select(.type? == "aws_route53_zone" and .mode? == "managed") | .values.zone_id] | first // empty')"
-
-          if [ -z "$ADDRESS" ]; then
-            echo "::notice::The hosted zone was adopted, not created by Terraform; it is kept."
-            echo "zone=kept (adopted)" >> "$GITHUB_OUTPUT"
-          elif [ "$DESTROY_DNS_ZONE" = "true" ]; then
-            # prevent_destroy guards every routine run; this run was confirmed
-            # for exactly this, so lift it in this checkout only. Flip it in
-            # place: removing the lifecycle block would cut into the data
-            # source's postcondition block.
-            sed -i 's/prevent_destroy *= *true/prevent_destroy = false/' main.tf
-            if grep -q 'prevent_destroy *= *true' main.tf; then
-              echo "::error::Could not lift prevent_destroy in global/dns/main.tf."
-              exit 1
-            fi
-            echo "Hosted zone $ZONE_ID will be deleted."
-            echo "zone=deleted ($ZONE_ID)" >> "$GITHUB_OUTPUT"
-          else
-            terraform state rm "$ADDRESS"
-            echo "::notice::Kept hosted zone $ZONE_ID and removed it from the Terraform state. The next Apply infrastructure target=global adopts it."
-            echo "zone=kept ($ZONE_ID)" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Terraform destroy plan
-        working-directory: global/dns
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -z "$(terraform state list)" ]; then
-            echo "global/dns state is empty."
-            echo "EMPTY=true" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan
-          terraform show -json destroy.tfplan > destroy-plan.json
-          CHANGES="$(jq '[.resource_changes[]? | select((.change.actions | index("create")) or (.change.actions | index("update")))] | length' destroy-plan.json)"
-          if [ "$CHANGES" -ne 0 ]; then
-            echo "::error::Destroy plan unexpectedly contains create/update actions."
-            exit 1
-          fi
-
-      - name: Terraform destroy
-        if: ${{ env.EMPTY != 'true' }}
-        working-directory: global/dns
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan; then
-            echo "::error::global/dns destroy failed. A zone delete fails while the zone has records other than NS/SOA; remove those records and re-run."
-            exit 1
-          fi
-          test -z "$(terraform state list)"
-
-  destroy-bootstrap:
-    needs: [preflight, destroy-global]
-    # Runs once global/dns is destroyed, or when it had nothing to destroy.
-    if: ${{ always() && needs.preflight.result == 'success' && (needs.destroy-global.result == 'success' || needs.destroy-global.result == 'skipped') }}
     runs-on: self-hosted
     timeout-minutes: 60
-    env:
-      ZONE: ${{ needs.destroy-global.outputs.zone || 'kept (global/dns had no resources)' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -312,11 +181,14 @@ jobs:
         with:
           terraform_wrapper: false
 
-      # EC2 instance profile, as on build: same script, state, backend and
-      # inputs, run in reverse.
-      - name: Destroy bootstrap with the EC2 runner role
+      # EC2 instance profile, as on build: same script, states, backends and
+      # inputs, run in reverse (global DNS, then bootstrap).
+      - name: Destroy foundation with the EC2 runner role
         shell: bash
-        run: bash .github/scripts/bootstrap-foundation.sh destroy
+        env:
+          ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
+          DESTROY_DNS_ZONE: ${{ inputs.destroy_dns_zone }}
+        run: bash .github/scripts/foundation.sh destroy
 
       - name: Summary
         if: ${{ always() }}
@@ -327,9 +199,10 @@ jobs:
           # shellcheck disable=SC2016
           {
             printf '## Shared infrastructure destroy (%s)\n\n' "$JOB_STATUS"
-            printf -- '- Bootstrap resources deleted: `%s`\n' "${deletes:-0}"
-            printf -- '- Route 53 hosted zone: %s\n' "$ZONE"
-            printf -- '- Kept: `%s` (tfvars, applied records, bootstrap state file), the EC2 runner and its role\n' "$TF_CONFIG_S3_URI"
+            printf -- '- Global DNS resources deleted: `%s`\n' "${global_deletes:-0}"
+            printf -- '- Route 53 hosted zone: %s\n' "${FOUNDATION_ZONE:-not reached}"
+            printf -- '- Bootstrap resources deleted: `%s`\n' "${bootstrap_deletes:-0}"
+            printf -- '- Kept: `%s` (tfvars, applied records, foundation state files), the EC2 runner and its role\n' "$TF_CONFIG_S3_URI"
             echo
-            echo "Rebuild in build order with **Apply infrastructure**: target global from main (bootstrap runs first, automatically), then target dev from dev."
+            echo "Rebuild with **Apply infrastructure** (target dev, from dev): the foundation (bootstrap, then global DNS) is built first, automatically."
           } >> "$GITHUB_STEP_SUMMARY"
