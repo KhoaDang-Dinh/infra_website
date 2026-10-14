@@ -110,16 +110,11 @@ resource "aws_lb_target_group" "api" {
   }
 }
 
-locals {
-  node_asg_names = [
-    for asg in aws_eks_node_group.this.resources[0].autoscaling_groups : asg.name
-  ]
-}
-
+# An EKS managed node group always has exactly one Auto Scaling group. Its
+# name is only known after the node group exists, so it cannot drive
+# for_each keys (that fails every first plan); attach it directly.
 resource "aws_autoscaling_attachment" "api" {
-  for_each = toset(local.node_asg_names)
-
-  autoscaling_group_name = each.value
+  autoscaling_group_name = aws_eks_node_group.this.resources[0].autoscaling_groups[0].name
   lb_target_group_arn    = aws_lb_target_group.api.arn
 }
 

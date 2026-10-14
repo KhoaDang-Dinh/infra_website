@@ -48,11 +48,19 @@ Bootstrap publishes generated identifiers and role ARNs under `/axoview/bootstra
 
 ## 3. Create authoritative DNS
 
-From the `main` branch, run **Apply infrastructure** with target `global`.
+From the `main` branch, run **Apply infrastructure** with target `global`. It
+publishes the zone ID to SSM (`/axoview/global/route53_zone_id`); the dev and prod
+stacks look the zone up by that ID, never by name.
 
-Read the `name_servers` Terraform output and configure those four nameservers at the external registrar. The registrar remains the registrar; Route 53 becomes authoritative DNS.
-
-If a hosted zone already exists, import it into the global Terraform state rather than creating a second zone.
+- **The domain already has a public hosted zone:** it is adopted, not duplicated.
+  Terraform only references it and never deletes it. When several zones share the
+  name, the one the domain is delegated to (checked against public DNS) wins, or the
+  one named by the optional GitHub variable `ROUTE53_ZONE_ID`.
+- **An earlier run created a duplicate:** it is deleted only if Terraform created it,
+  it still holds only NS/SOA records, and public DNS (or `ROUTE53_ZONE_ID`) confirms
+  the other zone is the delegated one. Otherwise the run stops and asks for `ROUTE53_ZONE_ID`.
+- **No zone yet:** Terraform creates one (with `prevent_destroy`). Read the
+  `name_servers` output and set those four nameservers at the registrar.
 
 ## 4. Create dev
 
