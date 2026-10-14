@@ -89,7 +89,7 @@ The dev stack creates:
 - `dev.<domain>` CloudFront distribution protected by WAF IP allowlist;
 - private frontend S3;
 - public ALB reachable only from CloudFront;
-- private two-AZ EKS worker subnets;
+- private two-AZ EKS worker subnets, in standard Availability Zones only (Local and Wavelength Zones, and the AZ IDs in `eks_unsupported_zone_ids`, are never picked);
 - Spot managed node group;
 - S3/DynamoDB app data resources;
 - Cognito dev pool/client;
@@ -229,6 +229,9 @@ destroy then fails partway, re-run it; the protection stays off until the next a
    - With `destroy_dns_zone=true` the zone is deleted; `prevent_destroy` is lifted
      for that run only. Route 53 refuses while the zone has records other than NS/SOA.
    - The GitHub OIDC provider is deleted only if bootstrap created it.
+
+Destroy reads bucket and table names from the Terraform state, so an apply that
+failed halfway can still be destroyed; resources that were never created are skipped.
 
 Always kept: your `TF_CONFIG_S3_URI` bucket (tfvars, applied records, bootstrap state),
 the EC2 runner and its role. Rebuild with **Apply infrastructure** (target `dev`, from `dev`):

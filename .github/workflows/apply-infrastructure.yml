@@ -276,8 +276,8 @@ jobs:
               export TF_VAR_github_oidc_provider_arn="$OIDC_ARN"
             fi
           fi
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
-          if ! terraform apply -input=false -auto-approve tfplan; then
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -out=tfplan
+          if ! "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan; then
             echo "::error::Bootstrap apply failed. Its state is saved in s3://$CFG_BUCKET/$STATE_KEY, so re-running resumes where it stopped."
             echo "::error::Check that the EC2 role still has the bootstrap policy attached."
             exit 1
@@ -501,11 +501,12 @@ jobs:
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -out=tfplan
 
       - name: Terraform apply
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: terraform apply -auto-approve tfplan
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
 
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.

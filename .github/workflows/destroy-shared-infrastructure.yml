@@ -225,7 +225,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -destroy -out=destroy.tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan
           terraform show -json destroy.tfplan > destroy-plan.json
           CHANGES="$(jq '[.resource_changes[]? | select((.change.actions | index("create")) or (.change.actions | index("update")))] | length' destroy-plan.json)"
           if [ "$CHANGES" -ne 0 ]; then
@@ -238,7 +238,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! terraform apply -input=false -auto-approve destroy.tfplan; then
+          if ! "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan; then
             echo "::error::Zone delete failed. Route 53 refuses to delete a zone that still has records other than NS/SOA; remove those records (or destroy the environments first) and re-run."
             exit 1
           fi
@@ -376,7 +376,7 @@ jobs:
             fi
           fi
 
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -destroy -out=destroy.tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan
           terraform show -json destroy.tfplan > destroy-plan.json
           CHANGES="$(jq '[.resource_changes[]? | select((.change.actions | index("create")) or (.change.actions | index("update")))] | length' destroy-plan.json)"
           if [ "$CHANGES" -ne 0 ]; then
@@ -392,7 +392,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! terraform apply -input=false -auto-approve destroy.tfplan; then
+          if ! "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan; then
             echo "::error::Bootstrap destroy failed. Its state is in your bucket, so re-running resumes. Check that the EC2 role has the bootstrap policy attached."
             exit 1
           fi
