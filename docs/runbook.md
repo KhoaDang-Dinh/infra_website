@@ -89,7 +89,7 @@ The dev stack creates:
 - `dev.<domain>` CloudFront distribution protected by WAF IP allowlist;
 - private frontend S3;
 - public ALB reachable only from CloudFront;
-- private two-AZ EKS worker subnets, in standard Availability Zones only (Local and Wavelength Zones, and the AZ IDs in `eks_unsupported_zone_ids`, are never picked);
+- private two-AZ EKS worker subnets, in Availability Zones that need no opt-in (Local Zones are never picked);
 - Spot managed node group;
 - S3/DynamoDB app data resources;
 - Cognito dev pool/client;

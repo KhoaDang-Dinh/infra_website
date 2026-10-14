@@ -102,9 +102,3 @@ variable "viewer_allowed_ipv4_cidrs" {
   type        = list(string)
   default     = []
 }
-
-variable "eks_unsupported_zone_ids" {
-  description = "Availability Zone IDs where the EKS control plane cannot be placed. Zone IDs (not names) are the same in every account."
-  type        = list(string)
-  default     = ["use1-az3", "usw1-az2", "cac1-az3"]
-}

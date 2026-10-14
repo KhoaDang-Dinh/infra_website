@@ -25,7 +25,7 @@ TEXT="$(sed -E 's/^(│|╷|╵) ?//' "$ERR_FILE" | grep -v '^[[:space:]]*$' | h
 
 HINT=""
 if grep -qiE 'UnsupportedAvailabilityZone|availability zone.*(not supported|does not support)|local zone|-[a-z]{3}-[0-9][a-z]' <<<"$TEXT" && grep -qi 'eks\|subnet\|zone' <<<"$TEXT"; then
-  HINT="A subnet or node group landed in a zone EKS does not support (a Local Zone or an excluded AZ). modules/environment now selects standard Availability Zones only; run Destroy dev infrastructure, then Apply again so the subnets are recreated in supported zones."
+  HINT="A subnet or node group landed in a zone EKS does not support (a Local Zone or an excluded AZ). modules/environment now selects Availability Zones that need no opt-in, so Local Zones are skipped; run Destroy dev infrastructure, then Apply again so the subnets are recreated in supported zones."
 elif grep -qi 'BucketNotEmpty' <<<"$TEXT"; then
   HINT="A bucket still has objects or versions. The destroy workflows empty the frontend bucket, and the data bucket only with allow_data_destroy=true."
 elif grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
