@@ -530,6 +530,22 @@ data "aws_iam_policy_document" "terraform_iam_management" {
     actions   = ["iam:CreateServiceLinkedRole"]
     resources = ["*"]
   }
+
+  # Services check their service-linked role before using it, with the
+  # caller's permissions: EKS CreateNodegroup fails with "Failed to validate
+  # if SLR: AWSServiceRoleForAmazonEKSNodegroup already exists due to missing
+  # permissions for 'iam:GetRole'" without this. Read-only; these roles live
+  # under the reserved aws-service-role/ path, which only AWS services use.
+  statement {
+    sid    = "ReadServiceLinkedRoles"
+    effect = "Allow"
+    actions = [
+      "iam:GetRole",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRolePolicies",
+    ]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "terraform_dev_iam" {
