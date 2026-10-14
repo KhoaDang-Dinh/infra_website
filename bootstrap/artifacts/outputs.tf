@@ -47,3 +47,13 @@ output "github_prod_deployer_role_arn" {
   description = "Least-privilege IAM role assumed by the production deployment workflow."
   value       = aws_iam_role.deployer_prod.arn
 }
+
+output "bootstrap_parameter_prefix" {
+  description = "SSM prefix used by self-hosted runners to discover generated bootstrap values."
+  value       = "/${var.project_name}/bootstrap"
+}
+
+output "runner_discovery_policy_arn" {
+  description = "Attach this read-only policy to the EC2 runner role after privileged bootstrap is complete."
+  value       = aws_iam_policy.runner_discovery.arn
+}

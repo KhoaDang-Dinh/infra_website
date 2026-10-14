@@ -27,15 +27,13 @@ concurrency:
 
 jobs:
   apply:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
-      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      TF_VAR_aws_region: ${{ vars.AWS_REGION }}
-      TF_VAR_root_domain: ${{ vars.ROOT_DOMAIN }}
-      TF_VAR_artifact_bucket_name: ${{ vars.AXOVIEW_ARTIFACT_BUCKET }}
-      TF_VAR_ecr_repository_name: ${{ vars.AXOVIEW_ECR_REPOSITORY }}
-      TF_VAR_dev_allowed_ipv4_cidrs: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+      ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
+      DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+      # Optional S3 folder with global.tfvars / dev.tfvars / prod.tfvars.
+      TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
 
     steps:
       - name: Enforce branch and production confirmation
@@ -61,44 +59,331 @@ jobs:
             exit 1
           fi
 
+      - name: Validate operator GitHub variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          # With TF_CONFIG_S3_URI set, root_domain and dev_allowed_ipv4_cidrs
+          # may come from the S3 tfvars file instead of GitHub variables.
+          required="AWS_REGION"
+          if [ -z "${TF_CONFIG_S3_URI:-}" ]; then
+            required="$required ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON"
+          fi
+          for name in $required; do
+            test -n "${!name:-}" || {
+              echo "::error::Missing GitHub repository variable $name (or set TF_CONFIG_S3_URI and put it in the tfvars file)."
+              exit 1
+            }
+          done
+      - name: Ensure self-hosted runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for cmd in unzip aws jq git curl; do
+            command -v "$cmd" >/dev/null 2>&1 || missing=1
+          done
+
+          if [ "$missing" -ne 0 ]; then
+            if command -v dnf >/dev/null 2>&1; then
+              sudo dnf install -y unzip awscli jq git curl
+            elif command -v yum >/dev/null 2>&1; then
+              sudo yum install -y unzip awscli jq git curl
+            elif command -v apt-get >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y unzip awscli jq git curl
+            else
+              echo "::error::Self-hosted runner is missing required tools and no supported package manager was found."
+              exit 1
+            fi
+          fi
+
+          for cmd in unzip aws jq git curl; do
+            command -v "$cmd" >/dev/null 2>&1 || {
+              echo "::error::Required self-hosted runner command is still missing after installation: $cmd"
+              exit 1
+            }
+          done
+
+          aws --version
+          jq --version
+          git --version
+
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
 
-      - name: Select role and stack
+      - name: Bootstrap AWS foundation when missing
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+
+          # Bootstrap keeps its Terraform state and a completion marker under
+          # <TF_CONFIG_S3_URI>/bootstrap/, in a bucket you own. That bucket
+          # exists before bootstrap starts, so state is saved resource by
+          # resource and a failed bootstrap resumes instead of leaving
+          # untracked buckets and roles behind.
+          BOOT_URI=""
+          if [ -n "${TF_CONFIG_S3_URI:-}" ]; then
+            case "$TF_CONFIG_S3_URI" in
+              s3://?*) ;;
+              *) echo "::error::TF_CONFIG_S3_URI must look like s3://bucket/prefix (got '$TF_CONFIG_S3_URI')."; exit 1 ;;
+            esac
+            BOOT_URI="${TF_CONFIG_S3_URI%/}/bootstrap"
+            BOOT_PATH="${BOOT_URI#s3://}"
+            CFG_BUCKET="${BOOT_PATH%%/*}"
+            BOOT_PREFIX="${BOOT_PATH#*/}"
+            STATE_KEY="$BOOT_PREFIX/artifacts/terraform.tfstate"
+            MARKER_KEY="$BOOT_PREFIX/complete.json"
+          fi
+
+          NEED_BOOTSTRAP=false
+          FIRST_BOOTSTRAP=false   # no completion marker yet
+          CODE_CHANGED=false      # bootstrap code differs from what was applied
+          BROKEN=false            # contract or a contract role is missing
+          need() { echo "$1"; NEED_BOOTSTRAP=true; }
+
+          # Fingerprint of the bootstrap code. The marker records it, so a
+          # change to bootstrap/artifacts (e.g. a trust policy) is applied on
+          # the next run instead of being skipped.
+          BOOT_HASH="$(find bootstrap/artifacts -maxdepth 1 -name '*.tf' ! -name backend_s3.tf -print0 \
+            | sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1)"
+
+          # 1. Completion marker: written only after a successful bootstrap.
+          if [ -n "$BOOT_URI" ]; then
+            if ERR="$(aws s3api head-object --bucket "$CFG_BUCKET" --key "$MARKER_KEY" 2>&1 >/dev/null)"; then
+              MARKER_HASH="$(aws s3 cp "s3://$CFG_BUCKET/$MARKER_KEY" - 2>/dev/null \
+                | jq -r '.bootstrapHash // empty' 2>/dev/null || true)"
+              if [ "$MARKER_HASH" = "$BOOT_HASH" ]; then
+                echo "Bootstrap marker found and matches the current bootstrap code."
+              else
+                need "bootstrap/artifacts differs from the last applied bootstrap (marker ${MARKER_HASH:-has no code hash})."
+                CODE_CHANGED=true
+              fi
+            elif grep -qE '\(404\)|Not Found|NoSuchKey' <<<"$ERR"; then
+              need "No bootstrap marker at s3://$CFG_BUCKET/$MARKER_KEY."
+              FIRST_BOOTSTRAP=true
+            else
+              echo "::error::Cannot read s3://$CFG_BUCKET/$MARKER_KEY: $ERR"
+              echo "::error::The runner role needs s3:GetObject and s3:ListBucket on $CFG_BUCKET (the axoview-runner-discovery policy grants them)."
+              exit 1
+            fi
+          fi
+
+          # 2. SSM contract, and 3. every GitHub role it names.
+          if ! aws ssm get-parameter --name "/axoview/bootstrap/aws_region" \
+               --region "$AWS_REGION" >/dev/null 2>&1; then
+            need "Bootstrap SSM contract missing."
+            BROKEN=true
+          else
+            for key in terraform_dev_role_arn terraform_prod_role_arn deployer_dev_role_arn deployer_prod_role_arn; do
+              ROLE_ARN="$(aws ssm get-parameter --name "/axoview/bootstrap/$key" \
+                --region "$AWS_REGION" --query Parameter.Value --output text 2>/dev/null || true)"
+              if [ -z "$ROLE_ARN" ] || [ "$ROLE_ARN" = "None" ]; then
+                need "Contract has no $key."
+                BROKEN=true
+                continue
+              fi
+              if ERR="$(aws iam get-role --role-name "${ROLE_ARN##*/}" 2>&1 >/dev/null)"; then
+                echo "Role exists: ${ROLE_ARN##*/}"
+              elif grep -q NoSuchEntity <<<"$ERR"; then
+                need "Contract names ${ROLE_ARN##*/}, but that role does not exist."
+                BROKEN=true
+              else
+                echo "::warning::Cannot verify ${ROLE_ARN##*/} (runner lacks iam:GetRole); assuming it exists."
+              fi
+            done
+          fi
+
+          if [ "$NEED_BOOTSTRAP" != "true" ]; then
+            echo "Bootstrap already complete."
+            exit 0
+          fi
+
+          # Bootstrap is shared by every environment, so its changes go
+          # through dev first. Other branches (main) may only create it the
+          # first time; they never re-apply older or newer bootstrap code over
+          # what dev applied, which would silently change the prod roles.
+          if [ "$GITHUB_REF_NAME" != "dev" ] && [ -n "$BOOT_URI" ] && [ "$FIRST_BOOTSTRAP" != "true" ]; then
+            if [ "$BROKEN" = "true" ]; then
+              echo "::error::Bootstrap is incomplete (see above). Repair it by running Apply infrastructure (target dev) from the dev branch."
+              exit 1
+            fi
+            if [ "$CODE_CHANGED" = "true" ]; then
+              APPLIED_SHA="$(aws s3 cp "s3://$CFG_BUCKET/$MARKER_KEY" - 2>/dev/null | jq -r '.gitSha // "unknown"' 2>/dev/null || echo unknown)"
+              echo "::warning::bootstrap/artifacts on $GITHUB_REF_NAME differs from the bootstrap applied from dev (commit $APPLIED_SHA). Bootstrap changes are applied from dev; promote dev to $GITHUB_REF_NAME to bring them in line. Continuing with the deployed roles."
+              exit 0
+            fi
+          fi
+
+          if [ -z "$BOOT_URI" ]; then
+            echo "::error::Bootstrap is needed, but TF_CONFIG_S3_URI is not set."
+            echo "::error::Set it to a bucket you own (e.g. s3://my-config-bucket/axoview); bootstrap keeps its Terraform state and completion marker under <uri>/bootstrap/."
+            exit 1
+          fi
+
+          echo "Bootstrapping with the EC2 instance profile; state in s3://$CFG_BUCKET/$STATE_KEY."
+
+          # One-time move of state written by earlier versions of this step.
+          LEGACY_BUCKET="axoview-terraform-state-$ACCOUNT_ID-$AWS_REGION"
+          LEGACY_KEY="bootstrap/artifacts/terraform.tfstate"
+          if ! aws s3api head-object --bucket "$CFG_BUCKET" --key "$STATE_KEY" >/dev/null 2>&1 &&
+               aws s3api head-object --bucket "$LEGACY_BUCKET" --key "$LEGACY_KEY" >/dev/null 2>&1; then
+            aws s3 cp "s3://$LEGACY_BUCKET/$LEGACY_KEY" "s3://$CFG_BUCKET/$STATE_KEY" --only-show-errors
+            echo "Moved existing bootstrap state from s3://$LEGACY_BUCKET/$LEGACY_KEY."
+          fi
+
+          # The S3 backend must be told the bucket's own region.
+          CFG_REGION="$(aws s3api get-bucket-location --bucket "$CFG_BUCKET" \
+            --query LocationConstraint --output text 2>/dev/null || echo "$AWS_REGION")"
+          case "$CFG_REGION" in
+            None|null|"") CFG_REGION="us-east-1" ;;
+            EU) CFG_REGION="eu-west-1" ;;
+          esac
+
+          cd bootstrap/artifacts
+
+          # Generated here, not committed: running bootstrap by hand from a
+          # trusted shell still works with local state.
+          printf 'terraform {\n  backend "s3" {}\n}\n' > backend_s3.tf
+
+          export TF_VAR_aws_region="$AWS_REGION"
+          export TF_VAR_config_s3_uri="$TF_CONFIG_S3_URI"
+
+          OIDC_ARN="$(aws iam list-open-id-connect-providers \
+            --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn | [0]" \
+            --output text)"
+          if [ -n "$OIDC_ARN" ] && [ "$OIDC_ARN" != "None" ]; then
+            export TF_VAR_github_oidc_provider_arn="$OIDC_ARN"
+          fi
+
+          terraform init -input=false -reconfigure \
+            -backend-config="bucket=$CFG_BUCKET" \
+            -backend-config="key=$STATE_KEY" \
+            -backend-config="region=$CFG_REGION" \
+            -backend-config="use_lockfile=true"
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
+          if ! terraform apply -input=false -auto-approve tfplan; then
+            echo "::error::Bootstrap apply failed. Its state is saved in s3://$CFG_BUCKET/$STATE_KEY, so re-running resumes where it stopped."
+            echo "::error::Check that the EC2 role still has the bootstrap policy attached."
+            exit 1
+          fi
+
+          aws ssm get-parameter --name "/axoview/bootstrap/aws_region" --region "$AWS_REGION" >/dev/null
+
+          jq -n \
+            --arg completedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg gitSha "$GITHUB_SHA" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg account "$ACCOUNT_ID" \
+            --arg region "$AWS_REGION" \
+            --arg bootstrapHash "$BOOT_HASH" \
+            '{completedAt: $completedAt, gitSha: $gitSha, run: $run, account: $account, region: $region, bootstrapHash: $bootstrapHash}' \
+            | aws s3 cp - "s3://$CFG_BUCKET/$MARKER_KEY" --content-type application/json --only-show-errors
+          echo "Wrote bootstrap marker s3://$CFG_BUCKET/$MARKER_KEY."
+
+          # Roles and trust policies created just now take a short while to
+          # reach STS; assuming them immediately fails with "Not authorized to
+          # perform sts:AssumeRoleWithWebIdentity".
+          echo "Waiting 60s for new IAM roles to propagate to STS."
+          sleep 60
+
+      - name: Discover bootstrap contract from SSM
         id: stack
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-          DEV_ROLE: ${{ vars.AWS_TERRAFORM_DEV_ROLE_ARN }}
-          PROD_ROLE: ${{ vars.AWS_TERRAFORM_PROD_ROLE_ARN }}
-          DEV_DEPLOY_ROLE: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
-          PROD_DEPLOY_ROLE: ${{ vars.AWS_PROD_DEPLOY_ROLE_ARN }}
         run: |
+          set -euo pipefail
+
+          PREFIX="/axoview/bootstrap"
+          PARAMETERS="$(aws ssm get-parameters-by-path             --region "$AWS_REGION"             --path "$PREFIX/"             --recursive             --output json)"
+
+          value_for() {
+            jq -r --arg name "$PREFIX/$1"               '.Parameters[] | select(.Name == $name) | .Value'               <<<"$PARAMETERS" | head -n1
+          }
+
+          CONTRACT_REGION="$(value_for aws_region)"
+          STATE_BUCKET="$(value_for terraform_state_bucket)"
+          ARTIFACT_BUCKET="$(value_for artifact_bucket)"
+          ECR_REPOSITORY="$(value_for ecr_repository)"
+          DEV_TF_ROLE="$(value_for terraform_dev_role_arn)"
+          PROD_TF_ROLE="$(value_for terraform_prod_role_arn)"
+          DEV_DEPLOY_ROLE="$(value_for deployer_dev_role_arn)"
+          PROD_DEPLOY_ROLE="$(value_for deployer_prod_role_arn)"
+
+          for pair in             "aws_region:$CONTRACT_REGION"             "terraform_state_bucket:$STATE_BUCKET"             "artifact_bucket:$ARTIFACT_BUCKET"             "ecr_repository:$ECR_REPOSITORY"             "terraform_dev_role_arn:$DEV_TF_ROLE"             "terraform_prod_role_arn:$PROD_TF_ROLE"             "deployer_dev_role_arn:$DEV_DEPLOY_ROLE"             "deployer_prod_role_arn:$PROD_DEPLOY_ROLE"
+          do
+            name="${pair%%:*}"
+            value="${pair#*:}"
+            if [ -z "$value" ] || [ "$value" = "null" ]; then
+              echo "::error::Missing bootstrap SSM parameter /axoview/bootstrap/$name."
+              exit 1
+            fi
+          done
+
+          if [ "$CONTRACT_REGION" != "$AWS_REGION" ]; then
+            echo "::error::Bootstrap region '$CONTRACT_REGION' does not match AWS_REGION '$AWS_REGION'."
+            exit 1
+          fi
+
           case "$TARGET" in
             global)
-              echo "dir=global/dns" >> "$GITHUB_OUTPUT"
-              echo "key=global/dns/terraform.tfstate" >> "$GITHUB_OUTPUT"
-              echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
+              DIR="global/dns"
+              KEY="global/dns/terraform.tfstate"
+              ROLE="$PROD_TF_ROLE"
+              DEPLOY_ROLE=""
               ;;
             dev)
-              echo "dir=envs/dev" >> "$GITHUB_OUTPUT"
-              echo "key=envs/dev/terraform.tfstate" >> "$GITHUB_OUTPUT"
-              echo "role=$DEV_ROLE" >> "$GITHUB_OUTPUT"
-              echo "deploy_role=$DEV_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+              DIR="envs/dev"
+              KEY="envs/dev/terraform.tfstate"
+              ROLE="$DEV_TF_ROLE"
+              DEPLOY_ROLE="$DEV_DEPLOY_ROLE"
               ;;
             prod)
-              echo "dir=envs/prod" >> "$GITHUB_OUTPUT"
-              echo "key=envs/prod/terraform.tfstate" >> "$GITHUB_OUTPUT"
-              echo "role=$PROD_ROLE" >> "$GITHUB_OUTPUT"
-              echo "deploy_role=$PROD_DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+              DIR="envs/prod"
+              KEY="envs/prod/terraform.tfstate"
+              ROLE="$PROD_TF_ROLE"
+              DEPLOY_ROLE="$PROD_DEPLOY_ROLE"
               ;;
           esac
+
+          {
+            echo "TF_STATE_BUCKET=$STATE_BUCKET"
+            echo "TF_VAR_aws_region=$AWS_REGION"
+            echo "TF_VAR_artifact_bucket_name=$ARTIFACT_BUCKET"
+            echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
+            # Only when set: an empty TF_VAR_ list fails to parse, and the
+            # S3 tfvars file may provide these instead.
+            if [ -n "$ROOT_DOMAIN" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN"; fi
+            if [ -n "$DEV_ALLOWED_IPV4_CIDRS_JSON" ]; then echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"; fi
+          } >> "$GITHUB_ENV"
+
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "role=$ROLE" >> "$GITHUB_OUTPUT"
+          echo "deploy_role=$DEPLOY_ROLE" >> "$GITHUB_OUTPUT"
+
+      - name: Show OIDC claims and role trust
+        uses: ./.github/actions/oidc-diagnostics
+        with:
+          role-arn: ${{ steps.stack.outputs.role }}
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ steps.stack.outputs.role }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform config from S3
+        uses: ./.github/actions/terraform-config
+        with:
+          config-uri: ${{ env.TF_CONFIG_S3_URI }}
+          target: ${{ inputs.target }}
 
       - name: Terraform init
         working-directory: ${{ steps.stack.outputs.dir }}
@@ -111,11 +396,30 @@ jobs:
 
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: terraform plan -out=tfplan
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
 
       - name: Terraform apply
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform apply -auto-approve tfplan
+
+      # Record exactly which inputs this apply used, read from the plan itself.
+      # Destroy workflows fall back to it when there is no <target>.tfvars.
+      - name: Save applied Terraform config to S3
+        if: ${{ env.TF_CONFIG_S3_URI != '' }}
+        working-directory: ${{ steps.stack.outputs.dir }}
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+
+          DEST="${TF_CONFIG_S3_URI%/}/applied/$TARGET.tfvars.json"
+          terraform show -json tfplan | jq '.variables | map_values(.value)' > applied.tfvars.json
+          aws s3 cp applied.tfvars.json "$DEST" --content-type application/json --only-show-errors
+          echo "Saved the inputs of this apply to $DEST."
+          # shellcheck disable=SC2016
+          printf -- '- Applied inputs saved to `%s`\n' "$DEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Outputs
         working-directory: ${{ steps.stack.outputs.dir }}

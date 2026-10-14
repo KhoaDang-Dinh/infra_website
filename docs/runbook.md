@@ -1,34 +1,21 @@
 # Deployment runbook
 
-## 1. Bootstrap AWS trust and shared artifact storage
+## 0. Required self-hosted EC2 runner
 
-Run once from a trusted AWS administrative shell:
+AWS workflows in this project are intended to run on the trusted self-hosted EC2 GitHub runner.
 
-```bash
-cd bootstrap/artifacts
-cp terraform.tfvars.example terraform.tfvars
-terraform init
-terraform plan
-terraform apply
-```
+Before deployment:
 
-If `token.actions.githubusercontent.com` already exists as an IAM OIDC provider in the account, set `github_oidc_provider_arn` instead of creating another provider.
+1. register the EC2 instance as a GitHub self-hosted runner;
+2. attach the bootstrap-capable EC2 instance profile;
+3. install the AWS CLI, Terraform, Docker, jq, git, Node.js, and kubectl as required by the workflows;
+4. make sure the runner is online in GitHub Actions.
 
-After apply, add these GitHub repository variables:
+The EC2 instance profile performs bootstrap and reads SSM discovery data. Normal infrastructure/application mutations then switch to GitHub OIDC roles.
 
-```text
-AWS_REGION
-AWS_ARTIFACT_PUBLISHER_ROLE_ARN
-AWS_TERRAFORM_DEV_ROLE_ARN
-AWS_TERRAFORM_PROD_ROLE_ARN
-AXOVIEW_ARTIFACT_BUCKET
-AXOVIEW_ECR_REPOSITORY
-TF_STATE_BUCKET
-ROOT_DOMAIN
-DEV_ALLOWED_IPV4_CIDRS_JSON
-```
+## 1. Configure operator inputs
 
-Example:
+Set these GitHub repository variables:
 
 ```text
 AWS_REGION=ap-southeast-1
@@ -36,9 +23,30 @@ ROOT_DOMAIN=example.com
 DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
 ```
 
-Use your actual public egress IP/CIDR for the dev allowlist.
+`DEV_ALLOWED_IPV4_CIDRS_JSON` is the user's/browser's public egress CIDR. It is not the self-hosted runner IP unless that runner is intentionally the browser/client.
 
-## 2. Create authoritative DNS
+Also set `TF_CONFIG_S3_URI` to a bucket you own (e.g. `s3://my-config-bucket/axoview`). Bootstrap keeps its
+Terraform state and completion marker there, and the bucket can also hold your tfvars files; see
+[bootstrap.md](bootstrap.md#bootstrap-state-and-completion-marker).
+
+## 2. Bootstrap AWS trust and shared artifact storage
+
+On the self-hosted EC2 runner:
+
+```bash
+cd bootstrap/artifacts
+cp terraform.tfvars.example terraform.tfvars
+# set aws_region only
+terraform init
+terraform plan
+terraform apply
+```
+
+If `token.actions.githubusercontent.com` already exists as an IAM OIDC provider in the account, set `github_oidc_provider_arn` instead of creating another provider.
+
+Bootstrap publishes generated identifiers and role ARNs under `/axoview/bootstrap/*` in SSM. Do not manually copy those generated values into GitHub variables.
+
+## 3. Create authoritative DNS
 
 From the `main` branch, run **Apply infrastructure** with target `global`.
 
@@ -46,11 +54,27 @@ Read the `name_servers` Terraform output and configure those four nameservers at
 
 If a hosted zone already exists, import it into the global Terraform state rather than creating a second zone.
 
-## 3. Create dev
+## 4. Create dev
 
 Merge the full-system infrastructure into `dev`.
 
 From `dev`, run **Apply infrastructure** with target `dev`.
+
+`dev` is the early stage for **every** infrastructure change, including bootstrap
+(GitHub OIDC trust, the Terraform and deployer roles, the artifact bucket and ECR).
+Bootstrap is shared by dev and prod, so:
+
+1. Merge the change into `dev`.
+2. Run **Apply infrastructure** (target `dev`) from `dev`. If `bootstrap/artifacts`
+   changed, this run re-applies bootstrap first (the EC2 role needs the bootstrap
+   policy for that run), then the dev stack.
+3. Check the run: **Show OIDC claims and role trust** must say `sub matches the
+   trust policy`, and the dev site must pass its smoke checks.
+4. Only then promote `dev` to `main` (step 7).
+
+Runs from `main` never re-apply bootstrap code. When `main` differs from what `dev`
+applied they print a warning and keep the deployed roles; when bootstrap is broken
+they stop and ask for a repair from `dev`. Only the very first bootstrap may start from `main`.
 
 The dev stack creates:
 
@@ -64,7 +88,7 @@ The dev stack creates:
 - Pod Identity roles;
 - CloudWatch observability.
 
-## 4. Publish Axoview
+## 5. Publish Axoview
 
 Run **Publish Axoview artifacts** from the infra `dev` branch.
 
@@ -72,29 +96,33 @@ Until `Dockerfile.backend` is merged into Axoview `dev`, select the Axoview bran
 
 Record the full 40-character Axoview Git SHA from the workflow summary.
 
-## 5. Deploy dev
+## 6. Deploy dev
 
 Run **Deploy Axoview release** from infra `dev`:
 
 ```text
-target=dev
+environment=dev
 release_sha=<full Axoview SHA>
 ```
 
-The workflow:
+The workflow reads the dev deployment contract from SSM (it runs no Terraform, so
+it needs no tfvars) and:
 
-- verifies the release exists;
-- records the SHA in Terraform state;
-- copies the static build into the dev frontend bucket;
-- invalidates CloudFront;
-- deploys the matching ECR image to EKS;
-- waits for rollout;
-- smoke-tests `https://dev.<domain>/api/config`;
-- writes `promotions/dev.json` only after success.
+- verifies the release manifest, frontend artifact and ECR image;
+- copies the static build into the dev frontend bucket and invalidates CloudFront;
+- deploys the matching ECR image to EKS and waits for rollout;
+- smoke-tests the backend inside the cluster (`kubectl port-forward`; the ALB only accepts CloudFront), and the public site for prod. Dev is WAF-restricted, so for dev it checks the published files and that CloudFront is `Deployed`;
+- writes `releases/<sha>/promotions/dev.json` in the artifact bucket only after all of that succeeds.
 
-## 6. Promote to production
+## 7. Promote to production
 
-After dev is accepted, merge the same infrastructure into `main`.
+After dev is accepted, merge the same infrastructure into `main`. Promote the whole
+of `dev`, not single files: the `main` workflows, the bootstrap code and the trust
+policies must match what dev ran, or prod runs repeat problems dev already fixed.
+
+Before the first prod run, check from `main` that the prod roles accept `main`:
+**Apply infrastructure** (target `prod`) runs **Show OIDC claims and role trust**
+before logging in; it must say `sub matches the trust policy`.
 
 Run **Apply infrastructure** from `main` with:
 
@@ -106,14 +134,28 @@ confirm_prod=PROD
 Then run **Deploy Axoview release** from `main` with the exact SHA that passed dev:
 
 ```text
-target=prod
+environment=prod
 release_sha=<same SHA>
-confirm_prod=PROD
 ```
 
-The prod workflow refuses a release without the successful dev marker.
+The CD gate refuses a prod release without `releases/<sha>/promotions/dev.json`, and
+the job waits on the GitHub `prod` environment's protection rules (add required
+reviewers there).
 
-## 7. Smoke checks
+### Which Terraform config each run loads
+
+| Run | Branch | Stack | Inputs (under `TF_CONFIG_S3_URI`) |
+|---|---|---|---|
+| Apply infrastructure, target `global` | `main` | `global/dns` | `global.tfvars` if present, else GitHub variables; saves `applied/global.tfvars.json` |
+| Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` if present, else GitHub variables; saves `applied/dev.tfvars.json` |
+| Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` if present, else GitHub variables; saves `applied/prod.tfvars.json` |
+| Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables |
+| Destroy prod infrastructure | `main` | `envs/prod` | `prod.tfvars`, else `applied/prod.tfvars.json`, else GitHub variables |
+| Deploy Axoview release / Deploy website | `dev` or `main` | none | none (SSM contract only) |
+
+Nothing else runs Terraform against the environment stacks.
+
+## 8. Smoke checks
 
 ```text
 https://dev.<domain>/
@@ -127,7 +169,7 @@ https://<domain>/api/config
 
 The dev URLs are reachable only from the configured WAF allowlist.
 
-## 8. Current security boundary
+## 9. Current security boundary
 
 Cognito infrastructure exists, but Axoview does not yet validate Cognito JWTs. Do not treat the existence of the user pool as application authentication.
 
@@ -143,3 +185,25 @@ Cognito PKCE frontend login
 -> conditional-version writes
 -> OpenTelemetry instrumentation
 ```
+
+## 10. Tear down
+
+Both destroy workflows run on the self-hosted runner, read the same
+`<TF_CONFIG_S3_URI>/<env>.tfvars` that apply used, and refuse to delete
+application data unless `allow_data_destroy=true`.
+
+| | Dev | Prod |
+|---|---|---|
+| Workflow | **Destroy dev infrastructure** | **Destroy prod infrastructure** |
+| Run from | `dev` | `main` |
+| Confirmation | `DESTROY DEV` | `DESTROY PROD` |
+| Extra gate | `dev` environment rules | `prod` environment rules (add required reviewers) |
+| S3 config | optional | required (`TF_CONFIG_S3_URI` with `prod.tfvars`) |
+
+The prod workflow switches off the ALB's deletion protection only after the
+confirmation, data check and a deletes-only destroy plan have all passed. If the
+destroy then fails partway, re-run it; the protection stays off until the next apply.
+
+Always preserved: the Route 53 zone (`global/dns` has `prevent_destroy`; deleting it
+would change the registrar nameservers), the Terraform state and artifact buckets,
+ECR images, and the GitHub OIDC/IAM bootstrap. Rebuild with **Apply infrastructure**.

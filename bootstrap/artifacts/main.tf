@@ -4,7 +4,34 @@ locals {
   ecr_repository_name  = "${var.project_name}-backend"
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
-  deployment_environments  = toset(["dev", "prod"])
+
+  # GitHub issues the OIDC sub claim either as repo:owner/name:<context> or,
+  # with immutable IDs, as repo:owner@<owner id>/name@<repo id>:<context>.
+  # Trust both forms so the roles keep working whichever one GitHub sends.
+  infra_subject_prefixes = distinct([
+    "repo:${var.github_repository}",
+    "repo:${split("/", var.github_repository)[0]}@${var.github_owner_id}/${split("/", var.github_repository)[1]}@${var.github_repository_id}",
+  ])
+  app_subject_prefixes = distinct([
+    "repo:${var.github_application_repository}",
+    "repo:${split("/", var.github_application_repository)[0]}@${var.github_owner_id}/${split("/", var.github_application_repository)[1]}@${var.github_application_repository_id}",
+  ])
+
+  # "bucket/prefix" of the operator config bucket, or null when unset.
+  config_s3_path          = var.config_s3_uri == null ? null : trimsuffix(trimprefix(var.config_s3_uri, "s3://"), "/")
+  config_bucket           = local.config_s3_path == null ? null : split("/", local.config_s3_path)[0]
+  deployment_environments = toset(["dev", "prod"])
+
+  bootstrap_parameters = {
+    aws_region              = var.aws_region
+    terraform_state_bucket  = aws_s3_bucket.terraform_state.bucket
+    artifact_bucket         = aws_s3_bucket.artifacts.bucket
+    ecr_repository          = aws_ecr_repository.backend.name
+    terraform_dev_role_arn  = aws_iam_role.terraform_dev.arn
+    terraform_prod_role_arn = aws_iam_role.terraform_prod.arn
+    deployer_dev_role_arn   = aws_iam_role.deployer_dev.arn
+    deployer_prod_role_arn  = aws_iam_role.deployer_prod.arn
+  }
 }
 
 resource "aws_s3_bucket" "artifacts" {
@@ -100,6 +127,19 @@ resource "aws_ecr_repository" "backend" {
   }
 }
 
+resource "aws_ssm_parameter" "bootstrap" {
+  for_each = local.bootstrap_parameters
+
+  name  = "/${var.project_name}/bootstrap/${each.key}"
+  type  = "String"
+  value = each.value
+
+  tags = {
+    Project  = var.project_name
+    Contract = "bootstrap"
+  }
+}
+
 resource "aws_ssm_parameter" "artifact_bucket" {
   for_each = local.deployment_environments
   name     = "/${var.project_name}/${each.key}/deployment/artifact_bucket"
@@ -141,10 +181,9 @@ data "aws_iam_policy_document" "github_artifact_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${var.github_repository}:ref:refs/heads/dev",
-        "repo:${var.github_repository}:ref:refs/heads/main",
-      ]
+      values = flatten([
+        for p in local.infra_subject_prefixes : ["${p}:ref:refs/heads/dev", "${p}:ref:refs/heads/main"]
+      ])
     }
   }
 }
@@ -239,7 +278,7 @@ data "aws_iam_policy_document" "github_dev_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/dev"]
+      values   = [for p in local.infra_subject_prefixes : "${p}:ref:refs/heads/dev"]
     }
   }
 }
@@ -263,7 +302,7 @@ data "aws_iam_policy_document" "github_prod_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      values   = [for p in local.infra_subject_prefixes : "${p}:ref:refs/heads/main"]
     }
   }
 }
@@ -299,7 +338,10 @@ data "aws_iam_policy_document" "github_deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:${each.key}"]
+      values = each.key == "dev" ? concat(
+        [for p in local.infra_subject_prefixes : "${p}:environment:dev"],
+        [for p in local.app_subject_prefixes : "${p}:environment:dev"],
+      ) : [for p in local.infra_subject_prefixes : "${p}:environment:prod"]
     }
   }
 }
@@ -349,9 +391,13 @@ data "aws_iam_policy_document" "deployer" {
   }
 
   statement {
-    sid       = "InvalidateCloudFront"
-    effect    = "Allow"
-    actions   = ["cloudfront:CreateInvalidation"]
+    sid    = "ManageCloudFrontDeployment"
+    effect = "Allow"
+    actions = [
+      "cloudfront:CreateInvalidation",
+      "cloudfront:GetDistribution",
+      "cloudfront:GetInvalidation", # aws cloudfront wait invalidation-completed
+    ]
     resources = ["arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"]
   }
 
@@ -373,17 +419,39 @@ data "aws_iam_policy_document" "deployer" {
     effect = "Allow"
     actions = [
       "eks:DescribeCluster",
-      "eks:ListClusters",
     ]
     resources = ["arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.project_name}-${each.key}"]
   }
 
   statement {
-    sid    = "DescribeBackendImage"
+    sid       = "EcrLogin"
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "PublishArtifactObjects"
     effect = "Allow"
     actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+    ]
+    resources = ["${aws_s3_bucket.artifacts.arn}/releases/*"]
+  }
+
+  statement {
+    sid    = "PublishBackendImage"
+    effect = "Allow"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
       "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
       "ecr:DescribeImages",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
     ]
     resources = [aws_ecr_repository.backend.arn]
   }
@@ -512,4 +580,59 @@ resource "aws_iam_role_policy" "terraform_prod_state" {
   name   = "${var.project_name}-terraform-state"
   role   = aws_iam_role.terraform_prod.id
   policy = data.aws_iam_policy_document.terraform_state_prod.json
+}
+
+
+data "aws_iam_policy_document" "runner_discovery" {
+  statement {
+    sid    = "ReadBootstrapAndDevDeploymentContracts"
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:GetParametersByPath",
+    ]
+    resources = [
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/bootstrap/*",
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/dev/deployment/*",
+    ]
+  }
+
+  # Lets Apply infrastructure confirm the roles named in the contract still
+  # exist before skipping bootstrap. Read-only.
+  statement {
+    sid       = "VerifyGitHubRolesExist"
+    effect    = "Allow"
+    actions   = ["iam:GetRole"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-github-*"]
+  }
+
+  # Apply infrastructure skips bootstrap only when this marker exists.
+  dynamic "statement" {
+    for_each = local.config_s3_path == null ? [] : [local.config_s3_path]
+    content {
+      sid       = "ReadBootstrapMarker"
+      effect    = "Allow"
+      actions   = ["s3:GetObject"]
+      resources = ["arn:aws:s3:::${statement.value}/bootstrap/complete.json"]
+    }
+  }
+
+  # Without ListBucket, S3 answers a missing marker with 403 instead of 404,
+  # and the workflow cannot tell "not bootstrapped" from "no access".
+  dynamic "statement" {
+    for_each = local.config_bucket == null ? [] : [local.config_bucket]
+    content {
+      sid       = "ListConfigBucket"
+      effect    = "Allow"
+      actions   = ["s3:ListBucket"]
+      resources = ["arn:aws:s3:::${statement.value}"]
+    }
+  }
+}
+
+resource "aws_iam_policy" "runner_discovery" {
+  name        = "${var.project_name}-runner-discovery"
+  description = "Read-only SSM discovery policy for the self-hosted GitHub runner after bootstrap."
+  policy      = data.aws_iam_policy_document.runner_discovery.json
 }

@@ -14,6 +14,16 @@ on:
         description: Immutable Axoview Git SHA already published by the artifact workflow
         required: true
         type: string
+  workflow_call:
+    inputs:
+      environment:
+        description: Deployment environment
+        required: true
+        type: string
+      release_sha:
+        description: Immutable Axoview Git SHA already published by the artifact workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -177,41 +187,102 @@ jobs:
           kubectl -n axoview get pods -l app=axoview-api
           kubectl -n axoview get service axoview-api
 
-      - name: Smoke test backend origin
+      # The ALB only accepts CloudFront's origin-facing addresses, so a
+      # GitHub-hosted runner cannot reach https://$API_ORIGIN_DOMAIN. Test the
+      # service inside the cluster instead.
+      - name: Smoke test backend
         shell: bash
         run: |
           set -euo pipefail
 
-          curl --fail --silent --show-error --location             --retry 10             --retry-delay 5             "https://$API_ORIGIN_DOMAIN/healthz" | jq -e '.ok == true'
+          kubectl -n axoview port-forward service/axoview-api 18080:80 \
+            >/tmp/axoview-port-forward.log 2>&1 &
+          PF_PID=$!
+          trap 'kill "$PF_PID" >/dev/null 2>&1 || true' EXIT
 
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18080/healthz | jq -e '.ok == true' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              cat /tmp/axoview-port-forward.log || true
+              echo "::error::Backend /healthz did not succeed through kubectl port-forward."
+              exit 1
+            fi
+            sleep 2
+          done
+
+          curl --fail --silent http://127.0.0.1:18080/api/config | jq -e '.serverStorage == false'
+
+      # Prod is public. Dev sits behind the WAF allow-list of operator CIDRs,
+      # which GitHub-hosted runners are not on, so dev checks what was
+      # published instead of fetching the site.
       - name: Smoke test public application path
         shell: bash
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
         run: |
           set -euo pipefail
 
-          curl --fail --silent --show-error --location             --retry 5             --retry-delay 3             "$PUBLIC_BASE_URL/" >/dev/null
+          if [ "$TARGET_ENV" = "prod" ]; then
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 3 "$PUBLIC_BASE_URL/" >/dev/null
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 3 "$PUBLIC_BASE_URL/app" >/dev/null
+            curl --fail --silent --show-error --location --retry 10 --retry-delay 5 \
+              "$PUBLIC_BASE_URL/api/config" | jq -e '.serverStorage == false'
+          else
+            aws s3api head-object --bucket "$FRONTEND_BUCKET" --key index.html >/dev/null
+            aws s3api head-object --bucket "$FRONTEND_BUCKET" --key app.html >/dev/null
+            STATUS="$(aws cloudfront get-distribution --id "$CLOUDFRONT_DISTRIBUTION_ID" \
+              --query 'Distribution.Status' --output text)"
+            test "$STATUS" = "Deployed" || {
+              echo "::error::CloudFront distribution $CLOUDFRONT_DISTRIBUTION_ID is '$STATUS', not Deployed."
+              exit 1
+            }
+            echo "Dev site is WAF-restricted; verified the published files and CloudFront status. Open $PUBLIC_BASE_URL from an allowed address to check it end to end."
+          fi
 
-          curl --fail --silent --show-error --location             --retry 5             --retry-delay 3             "$PUBLIC_BASE_URL/app" >/dev/null
-
-          curl --fail --silent --show-error --location             --retry 10             --retry-delay 5             "$PUBLIC_BASE_URL/api/config" | jq -e '.serverStorage == false'
-
-      - name: Deployment summary
+      # Prod requires this record for the same release SHA (see the CD gate).
+      - name: Record successful deployment
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
-          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
-          INVALIDATION_ID: ${{ steps.cloudfront.outputs.id }}
+          TARGET_ENV: ${{ inputs.environment }}
         shell: bash
         run: |
+          set -euo pipefail
+
+          jq -n \
+            --arg releaseSha "$RELEASE_SHA" \
+            --arg environment "$TARGET_ENV" \
+            --arg infrastructureSha "$GITHUB_SHA" \
+            --arg workflowRun "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg deployedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{releaseSha: $releaseSha, environment: $environment, infrastructureSha: $infrastructureSha,
+              workflowRun: $workflowRun, deployedAt: $deployedAt}' \
+            | aws s3 cp - "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/promotions/$TARGET_ENV.json" \
+                --content-type application/json --cache-control no-store --only-show-errors
+
+      - name: Deployment summary
+        if: ${{ always() }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          TARGET_ENV: ${{ inputs.environment }}
+          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
+          INVALIDATION_ID: ${{ steps.cloudfront.outputs.id }}
+          JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: |
+          # printf with single-quoted formats: backticks inside a double-quoted
+          # echo are command substitution and would execute each value.
+          # shellcheck disable=SC2016
           {
-            echo "## Axoview deployment"
-            echo
-            echo "- Environment: `${{ inputs.environment }}`"
-            echo "- Release: `$RELEASE_SHA`"
-            echo "- Frontend bucket: `$FRONTEND_BUCKET`"
-            echo "- CloudFront distribution: `$CLOUDFRONT_DISTRIBUTION_ID`"
-            echo "- CloudFront invalidation: `$INVALIDATION_ID`"
-            echo "- Backend image: `$BACKEND_IMAGE`"
-            echo "- EKS cluster: `$EKS_CLUSTER_NAME`"
-            echo "- Public URL: `$PUBLIC_BASE_URL`"
-            echo "- API origin: `https://$API_ORIGIN_DOMAIN`"
+            printf '## Axoview deployment (%s)\n\n' "$JOB_STATUS"
+            printf -- '- Environment: `%s`\n' "$TARGET_ENV"
+            printf -- '- Release: `%s`\n' "$RELEASE_SHA"
+            printf -- '- Frontend bucket: `%s`\n' "${FRONTEND_BUCKET:-n/a}"
+            printf -- '- CloudFront distribution: `%s`\n' "${CLOUDFRONT_DISTRIBUTION_ID:-n/a}"
+            printf -- '- CloudFront invalidation: `%s`\n' "${INVALIDATION_ID:-n/a}"
+            printf -- '- Backend image: `%s`\n' "${BACKEND_IMAGE:-n/a}"
+            printf -- '- EKS cluster: `%s`\n' "${EKS_CLUSTER_NAME:-n/a}"
+            printf -- '- Public URL: `%s`\n' "${PUBLIC_BASE_URL:-n/a}"
+            printf -- '- API origin: `https://%s`\n' "${API_ORIGIN_DOMAIN:-n/a}"
           } >> "$GITHUB_STEP_SUMMARY"

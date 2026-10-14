@@ -1,5 +1,10 @@
 aws_region = "ap-southeast-1"
 
+# Root domain and dev viewer CIDRs are operator configuration.
+# Set them as GitHub repository variables instead:
+#   ROOT_DOMAIN
+#   DEV_ALLOWED_IPV4_CIDRS_JSON
+#
 # If token.actions.githubusercontent.com already exists in this AWS account,
 # provide its ARN here instead of creating a duplicate provider:
 #

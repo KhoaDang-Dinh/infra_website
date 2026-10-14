@@ -1,0 +1,7 @@
+# Upload as <TF_CONFIG_S3_URI>/prod.tfvars
+#
+# Do not set aws_region, artifact_bucket_name, ecr_repository_name,
+# deployment_role_arn or release_sha: they are discovered from SSM.
+root_domain = "example.com"
+
+# kubernetes_version = "1.36"
