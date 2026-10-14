@@ -11,7 +11,9 @@ Before deployment:
 3. install the AWS CLI, Terraform, Docker, jq, git, Node.js, and kubectl as required by the workflows;
 4. make sure the runner is online in GitHub Actions.
 
-The EC2 instance profile performs bootstrap and reads SSM discovery data. Normal infrastructure/application mutations then switch to GitHub OIDC roles.
+The EC2 instance profile builds and tears down the shared **foundation** (bootstrap,
+then global DNS) and reads SSM discovery data. Environment and application changes
+then switch to GitHub OIDC roles.
 
 ## 1. Configure operator inputs
 
@@ -29,28 +31,29 @@ Also set `TF_CONFIG_S3_URI` to a bucket you own (e.g. `s3://my-config-bucket/axo
 Terraform state and completion marker there, and the bucket can also hold your tfvars files; see
 [bootstrap.md](bootstrap.md#bootstrap-state-and-completion-marker).
 
-## 2. Bootstrap AWS trust and shared artifact storage
+## 2. Foundation: bootstrap and global DNS
 
-On the self-hosted EC2 runner:
+You do not run these by hand. Every **Apply infrastructure** run starts with the step
+**Build foundation (bootstrap, global DNS)**, which runs `.github/scripts/foundation.sh apply`
+as the EC2 instance profile, before any OIDC role is assumed. It builds two layers, in order:
 
-```bash
-cd bootstrap/artifacts
-cp terraform.tfvars.example terraform.tfvars
-# set aws_region only
-terraform init
-terraform plan
-terraform apply
-```
+| Layer | Code | State (in your `TF_CONFIG_S3_URI` bucket) | Marker |
+|---|---|---|---|
+| 1. bootstrap | `bootstrap/artifacts` | `bootstrap/artifacts/terraform.tfstate` | `bootstrap/complete.json` |
+| 2. global DNS | `global/dns` | `bootstrap/global-dns/terraform.tfstate` | `bootstrap/global-dns.complete.json` |
 
-If `token.actions.githubusercontent.com` already exists as an IAM OIDC provider in the account, set `github_oidc_provider_arn` instead of creating another provider.
+Each layer is skipped when its marker matches the current code (and, for global DNS, the
+`root_domain` and `ROUTE53_ZONE_ID` it was built with) and its SSM contract exists.
+Otherwise it is built the first time, repaired, or re-applied (changes from `dev` only).
 
-Bootstrap publishes generated identifiers and role ARNs under `/axoview/bootstrap/*` in SSM. Do not manually copy those generated values into GitHub variables.
+**Bootstrap** creates the GitHub OIDC trust and roles, the state and artifact buckets and
+ECR, and publishes generated names and role ARNs under `/axoview/bootstrap/*` in SSM. Do not
+copy those into GitHub variables. An existing `token.actions.githubusercontent.com` OIDC
+provider is reused, never duplicated.
 
-## 3. Create authoritative DNS
-
-From the `main` branch, run **Apply infrastructure** with target `global`. It
-publishes the zone ID to SSM (`/axoview/global/route53_zone_id`); the dev and prod
-stacks look the zone up by that ID, never by name.
+**Global DNS** publishes the zone ID to SSM (`/axoview/global/route53_zone_id`); the dev
+and prod stacks look the zone up by that ID, never by name. `root_domain` comes from
+`ROOT_DOMAIN`, or from `root_domain` in an optional `<TF_CONFIG_S3_URI>/global.tfvars`.
 
 - **The domain already has a public hosted zone:** it is adopted, not duplicated.
   Terraform only references it and never deletes it. When several zones share the
@@ -59,8 +62,10 @@ stacks look the zone up by that ID, never by name.
 - **An earlier run created a duplicate:** it is deleted only if Terraform created it,
   it still holds only NS/SOA records, and public DNS (or `ROUTE53_ZONE_ID`) confirms
   the other zone is the delegated one. Otherwise the run stops and asks for `ROUTE53_ZONE_ID`.
-- **No zone yet:** Terraform creates one (with `prevent_destroy`). Read the
-  `name_servers` output and set those four nameservers at the registrar.
+- **No zone yet:** Terraform creates one (with `prevent_destroy`). The step prints the
+  nameservers; set those four at the registrar.
+- Global state kept by earlier versions in the state bucket (`global/dns/terraform.tfstate`)
+  is moved to the config bucket automatically on the first run.
 
 ## 4. Create dev
 
@@ -68,21 +73,22 @@ Merge the full-system infrastructure into `dev`.
 
 From `dev`, run **Apply infrastructure** with target `dev`.
 
-`dev` is the early stage for **every** infrastructure change, including bootstrap
-(GitHub OIDC trust, the Terraform and deployer roles, the artifact bucket and ECR).
-Bootstrap is shared by dev and prod, so:
+`dev` is the early stage for **every** infrastructure change, including the foundation
+(bootstrap: GitHub OIDC trust, the Terraform and deployer roles, the artifact bucket and
+ECR; global DNS: the hosted zone and its contract). The foundation is shared by dev and
+prod, so:
 
 1. Merge the change into `dev`.
-2. Run **Apply infrastructure** (target `dev`) from `dev`. If `bootstrap/artifacts`
-   changed, this run re-applies bootstrap first (the EC2 role needs the bootstrap
-   policy for that run), then the dev stack.
+2. Run **Apply infrastructure** (target `dev`) from `dev`. If `bootstrap/artifacts`,
+   `global/dns` or `ROOT_DOMAIN` changed, this run re-applies that foundation layer first
+   (the EC2 role needs the bootstrap policy for that run), then the dev stack.
 3. Check the run: **Show OIDC claims and role trust** must say `sub matches the
    trust policy`, and the dev site must pass its smoke checks.
 4. Only then promote `dev` to `main` (step 7).
 
-Runs from `main` never re-apply bootstrap code. When `main` differs from what `dev`
-applied they print a warning and keep the deployed roles; when bootstrap is broken
-they stop and ask for a repair from `dev`. Only the very first bootstrap may start from `main`.
+Runs from `main` never re-apply foundation code. When `main` differs from what `dev`
+applied they print a warning and keep what is deployed; when a layer is broken they stop
+and ask for a repair from `dev`. Only a layer's very first build may start from `main`.
 
 The dev stack creates:
 
@@ -154,7 +160,7 @@ reviewers there).
 
 | Run | Branch | Stack | Inputs (under `TF_CONFIG_S3_URI`) |
 |---|---|---|---|
-| Apply infrastructure, target `global` | `main` | `global/dns` | `global.tfvars` if present, else GitHub variables; saves `applied/global.tfvars.json` |
+| Apply infrastructure, foundation step (any target) | `dev` (first build: any) | `bootstrap/artifacts`, `global/dns` | `root_domain` from `global.tfvars` if present, else `ROOT_DOMAIN`; saves `bootstrap/global-dns.tfvars.json` |
 | Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` if present, else GitHub variables; saves `applied/dev.tfvars.json` |
 | Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` if present, else GitHub variables; saves `applied/prod.tfvars.json` |
 | Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables |
@@ -196,29 +202,28 @@ Cognito PKCE frontend login
 
 ## 10. Tear down
 
-Teardown is the build in reverse. Each layer is destroyed by the identity that built
-it, with the same state, backend and inputs the build used:
+Teardown is the build in reverse. Each layer is destroyed by the identity that built it,
+with the same state, backend and inputs the build used:
 
 | Layer | Built by (Apply infrastructure) | Destroyed by | Destroy workflow |
 |---|---|---|---|
-| 1. bootstrap (`bootstrap/artifacts`) | EC2 instance profile | EC2 instance profile (same `bootstrap-foundation.sh`) | **Destroy shared infrastructure**, last |
-| 2. global (`global/dns`) | prod Terraform role (OIDC), from `main` | prod Terraform role (OIDC), from `main` | **Destroy shared infrastructure**, first |
+| 1. bootstrap | EC2 instance profile (`foundation.sh apply`) | EC2 instance profile (`foundation.sh destroy`) | **Destroy shared infrastructure**, last |
+| 2. global DNS | EC2 instance profile (`foundation.sh apply`) | EC2 instance profile (`foundation.sh destroy`) | **Destroy shared infrastructure**, first |
 | 3. environments (`envs/dev`, `envs/prod`) | env Terraform role (OIDC) | env Terraform role (OIDC); its IAM roles by the EC2 instance profile | **Destroy dev / prod infrastructure** |
 
-Build order is 1 → 2 → 3; destroy is 3 → 2 → 1, and each destroy refuses while a layer
-above it still has resources. All destroy workflows run on the self-hosted runner and plan
-with the inputs the last apply used (`<target>.tfvars` if you keep one, else
-`applied/<target>.tfvars.json`, else GitHub variables).
+Build order is 1 → 2 → 3; destroy is 3 → 2 → 1, and each teardown refuses while a layer
+built on top of it still has resources. All destroy workflows run on the self-hosted runner.
 
 | | Dev | Prod | Shared |
 |---|---|---|---|
 | Workflow | **Destroy dev infrastructure** | **Destroy prod infrastructure** | **Destroy shared infrastructure** |
-| Deletes | `envs/dev` | `envs/prod` | `global/dns`, then bootstrap (OIDC roles, runner-discovery policy, state bucket, artifact bucket, ECR, SSM contract) |
+| Deletes | `envs/dev` | `envs/prod` | global DNS, then bootstrap (OIDC roles, runner-discovery policy, state bucket, artifact bucket, ECR, SSM contract) |
 | Run from | `dev` | `main` | `main` |
 | Confirmation | `DESTROY DEV` | `DESTROY PROD` | `DESTROY SHARED` |
 | Gate | `dev` environment rules | `prod` environment rules | `prod` environment rules |
 | Refuses when | app data exists (unless `allow_data_destroy`) | same | dev or prod still has resources; releases exist (unless `allow_release_artifacts_destroy`) |
-| Identity | dev Terraform role (OIDC), then the EC2 instance profile deletes the `axoview-dev-*` IAM roles | prod Terraform role (OIDC), then the EC2 instance profile deletes the `axoview-prod-*` IAM roles | global: prod Terraform role (OIDC); bootstrap: EC2 instance profile |
+| Inputs | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables | same for prod | what the last foundation build recorded (`bootstrap/global-dns.tfvars.json`) |
+| Identity | dev Terraform role (OIDC), then the EC2 instance profile deletes the `axoview-dev-*` IAM roles | prod Terraform role (OIDC), then the EC2 instance profile deletes the `axoview-prod-*` IAM roles | EC2 instance profile only (no OIDC) |
 
 Dev and prod destroy run in two phases. Terraform, as the environment's OIDC role,
 destroys everything except the IAM roles (their policy attachments included). Then the
@@ -235,28 +240,26 @@ destroy then fails partway, re-run it; the protection stays off until the next a
 ### Destroying everything
 
 1. **Destroy dev infrastructure** from `dev`, then **Destroy prod infrastructure** from `main`.
-2. Make sure the EC2 role has the bootstrap policy attached. The shared destroy deletes
-   the OIDC roles, so bootstrap is destroyed as the instance profile, as it was built.
-3. **Destroy shared infrastructure** from `main`:
-   - **global/dns** (prod Terraform role) goes first. The hosted zone is kept by default
-     so the registrar nameservers keep working: a zone Terraform created is removed from
-     the state, an adopted zone was never in it. On rebuild, **Apply infrastructure**
-     `target=global` finds the zone (public delegation, or the only zone with that name)
-     and adopts it with the same logic it uses for any existing zone. Nothing to copy by hand.
+2. Make sure the EC2 role has the bootstrap policy attached.
+3. **Destroy shared infrastructure** from `main`. It runs `foundation.sh destroy` as the
+   EC2 instance profile, the reverse of the build:
+   - **Global DNS** first. Its marker is removed before anything is deleted. The hosted
+     zone is kept by default so the registrar nameservers keep working: a zone Terraform
+     created is removed from the state, an adopted zone was never in it. The next build
+     finds the zone (public delegation, or the only zone with that name) and adopts it
+     with the same logic it uses for any existing zone. Nothing to copy by hand.
    - With `destroy_dns_zone=true` a zone Terraform created is deleted (`prevent_destroy`
      is lifted for that run only; Route 53 refuses while it has records other than NS/SOA).
      An adopted zone is never deleted.
-   - **bootstrap** (EC2 instance profile) goes last, through `bootstrap-foundation.sh destroy`:
-     the same state (`<TF_CONFIG_S3_URI>/bootstrap/artifacts/terraform.tfstate`), backend
-     and inputs as the build. It removes the completion marker before deleting anything,
-     detaches `axoview-runner-discovery`, empties the buckets and ECR, then destroys. The
-     GitHub OIDC provider is deleted only if bootstrap created it.
+   - **Bootstrap** last. Its marker is removed first; then it detaches
+     `axoview-runner-discovery`, empties the buckets and ECR, and destroys. The GitHub
+     OIDC provider is deleted only if bootstrap created it.
 
 Destroy reads bucket, table and role names from the Terraform state, so an apply that
 failed halfway can still be destroyed; resources that were never created are skipped.
 A destroy that stops partway resumes when re-run.
 
-Always kept: your `TF_CONFIG_S3_URI` bucket (tfvars, applied records, bootstrap state file),
-the hosted zone unless `destroy_dns_zone`, the EC2 runner and its role. Rebuild in build
-order: **Apply infrastructure** `target=global` from `main` (bootstrap runs first,
-automatically, because the marker is gone), then `target=dev` from `dev`.
+Always kept: your `TF_CONFIG_S3_URI` bucket (tfvars, applied records, the foundation's
+empty state files), the hosted zone unless `destroy_dns_zone`, the EC2 runner and its role.
+Rebuild with **Apply infrastructure** (target `dev`, from `dev`): the foundation is built
+again first, automatically, because its markers are gone.

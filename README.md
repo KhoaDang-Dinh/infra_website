@@ -87,10 +87,14 @@ DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
 
 `DEV_ALLOWED_IPV4_CIDRS_JSON` is the public egress CIDR of the **human/browser that must access dev**, not the EC2 runner IP.
 
-1. On the trusted EC2 runner, apply `bootstrap/artifacts` using its bootstrap-capable instance profile.
-2. Bootstrap writes generated bucket names and GitHub OIDC role ARNs to `/axoview/bootstrap/*` in SSM.
-3. Apply `global/dns` and set the returned Route 53 nameservers at the registrar.
-4. From `dev`, run **Apply infrastructure** with target `dev`.
+1. Attach the bootstrap policy to the EC2 runner's instance profile.
+2. From `dev`, run **Apply infrastructure** with target `dev`. Its first step builds the
+   shared foundation as the EC2 instance profile: bootstrap (generated bucket names and
+   GitHub OIDC role ARNs go to `/axoview/bootstrap/*` in SSM), then global DNS (Route 53
+   zone, adopted if it exists). Set the printed nameservers at the registrar if the zone is new.
+3. The same run then applies the dev environment with the dev OIDC role.
+4. Teardown is the reverse: destroy the environments, then **Destroy shared infrastructure**
+   (global DNS, then bootstrap, as the EC2 instance profile).
 5. Axoview `dev` deploys the exact green SHA through its own AWS deployment workflow.
 6. Verify the dev site from an IP included in `DEV_ALLOWED_IPV4_CIDRS_JSON`.
 

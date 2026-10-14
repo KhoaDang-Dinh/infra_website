@@ -578,18 +578,18 @@ data "aws_iam_policy_document" "terraform_state_prod" {
     resources = [aws_s3_bucket.terraform_state.arn]
   }
 
+  # global/dns is part of the foundation now: built and destroyed by the EC2
+  # runner role, with its state in the config bucket. The prod role only
+  # reads its zone-ID contract from SSM.
   statement {
-    sid    = "ManageProdAndGlobalState"
+    sid    = "ManageProdState"
     effect = "Allow"
     actions = [
       "s3:GetObject",
       "s3:PutObject",
       "s3:DeleteObject",
     ]
-    resources = [
-      "${aws_s3_bucket.terraform_state.arn}/envs/prod/*",
-      "${aws_s3_bucket.terraform_state.arn}/global/*",
-    ]
+    resources = ["${aws_s3_bucket.terraform_state.arn}/envs/prod/*"]
   }
 }
 
@@ -617,6 +617,7 @@ data "aws_iam_policy_document" "runner_discovery" {
     ]
     resources = [
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/bootstrap/*",
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/global/*",
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/dev/deployment/*",
     ]
   }
@@ -630,14 +631,20 @@ data "aws_iam_policy_document" "runner_discovery" {
     resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-github-*"]
   }
 
-  # Apply infrastructure skips bootstrap only when this marker exists.
+  # Apply infrastructure skips a foundation layer (bootstrap, global DNS) only
+  # when its marker matches; the global DNS fingerprint includes root_domain,
+  # which an optional global.tfvars may set.
   dynamic "statement" {
     for_each = local.config_s3_path == null ? [] : [local.config_s3_path]
     content {
-      sid       = "ReadBootstrapMarker"
-      effect    = "Allow"
-      actions   = ["s3:GetObject"]
-      resources = ["arn:aws:s3:::${statement.value}/bootstrap/complete.json"]
+      sid     = "ReadFoundationMarkers"
+      effect  = "Allow"
+      actions = ["s3:GetObject"]
+      resources = [
+        "arn:aws:s3:::${statement.value}/bootstrap/complete.json",
+        "arn:aws:s3:::${statement.value}/bootstrap/global-dns.complete.json",
+        "arn:aws:s3:::${statement.value}/global.tfvars",
+      ]
     }
   }
 

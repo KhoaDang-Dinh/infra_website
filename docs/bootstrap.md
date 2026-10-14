@@ -131,11 +131,11 @@ Bucket names and role ARNs therefore do not need to be copied into GitHub variab
 
 ```text
 EC2 instance profile
-  -> bootstrap (build and teardown) + SSM discovery
+  -> foundation: bootstrap + global DNS (build and teardown) + SSM discovery
   -> deleting the axoview-<env>-* IAM roles during an environment destroy
 
 GitHub Actions OIDC
-  -> terraform-dev / terraform-prod
+  -> terraform-dev / terraform-prod (envs/dev, envs/prod only)
   -> deployer-dev / deployer-prod
 ```
 
@@ -143,6 +143,8 @@ The self-hosted runner must be online before running the AWS workflows.
 
 Remote state uses the S3 backend with `use_lockfile=true`; DynamoDB state locking is not used.
 
-Teardown mirrors the build: `.github/scripts/bootstrap-foundation.sh` runs `apply` in
-**Apply infrastructure** and `destroy` in **Destroy shared infrastructure**, with the same
-state location, backend and inputs, as the EC2 instance profile. See runbook section 10.
+Bootstrap is layer 1 of the shared foundation; global DNS (`global/dns`) is layer 2 and is
+built and torn down the same way, by the same identity. `.github/scripts/foundation.sh`
+runs `apply` in **Apply infrastructure** (bootstrap, then global DNS) and `destroy` in
+**Destroy shared infrastructure** (global DNS, then bootstrap), with the same state
+locations, backends and inputs. See runbook sections 2 and 10.
