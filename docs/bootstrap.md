@@ -78,8 +78,10 @@ bootstrap resumes where it stopped instead of leaving untracked buckets and role
   `complete.json` and `s3:ListBucket` on the bucket, so the check keeps working
   once the strong bootstrap policy is detached.
 - `complete.json` records a hash of `bootstrap/artifacts/*.tf`. When that code changes
-  (for example a trust policy), the next **Apply infrastructure** re-applies bootstrap
-  automatically, so the EC2 role needs the bootstrap policy again at that point.
+  (for example a trust policy), the next **Apply infrastructure from `dev`** re-applies
+  bootstrap automatically, so the EC2 role needs the bootstrap policy again at that point.
+  Runs from `main` never re-apply it: they warn when `main` differs from what dev applied,
+  and only the very first bootstrap may start there. See runbook step 4.
 - To force a full re-bootstrap, delete `complete.json`. Never delete the state file
   while the resources it tracks still exist.
 

@@ -60,6 +60,22 @@ Merge the full-system infrastructure into `dev`.
 
 From `dev`, run **Apply infrastructure** with target `dev`.
 
+`dev` is the early stage for **every** infrastructure change, including bootstrap
+(GitHub OIDC trust, the Terraform and deployer roles, the artifact bucket and ECR).
+Bootstrap is shared by dev and prod, so:
+
+1. Merge the change into `dev`.
+2. Run **Apply infrastructure** (target `dev`) from `dev`. If `bootstrap/artifacts`
+   changed, this run re-applies bootstrap first (the EC2 role needs the bootstrap
+   policy for that run), then the dev stack.
+3. Check the run: **Show OIDC claims and role trust** must say `sub matches the
+   trust policy`, and the dev site must pass its smoke checks.
+4. Only then promote `dev` to `main` (step 7).
+
+Runs from `main` never re-apply bootstrap code. When `main` differs from what `dev`
+applied they print a warning and keep the deployed roles; when bootstrap is broken
+they stop and ask for a repair from `dev`. Only the very first bootstrap may start from `main`.
+
 The dev stack creates:
 
 - `dev.<domain>` CloudFront distribution protected by WAF IP allowlist;
@@ -102,7 +118,13 @@ The workflow:
 
 ## 7. Promote to production
 
-After dev is accepted, merge the same infrastructure into `main`.
+After dev is accepted, merge the same infrastructure into `main`. Promote the whole
+of `dev`, not single files: the `main` workflows, the bootstrap code and the trust
+policies must match what dev ran, or prod runs repeat problems dev already fixed.
+
+Before the first prod run, check from `main` that the prod roles accept `main`:
+**Apply infrastructure** (target `prod`) runs **Show OIDC claims and role trust**
+before logging in; it must say `sub matches the trust policy`.
 
 Run **Apply infrastructure** from `main` with:
 
