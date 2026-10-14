@@ -144,10 +144,22 @@ jobs:
           NEED_BOOTSTRAP=false
           need() { echo "$1"; NEED_BOOTSTRAP=true; }
 
+          # Fingerprint of the bootstrap code. The marker records it, so a
+          # change to bootstrap/artifacts (e.g. a trust policy) is applied on
+          # the next run instead of being skipped.
+          BOOT_HASH="$(find bootstrap/artifacts -maxdepth 1 -name '*.tf' ! -name backend_s3.tf -print0 \
+            | sort -z | xargs -0 cat | sha256sum | cut -d' ' -f1)"
+
           # 1. Completion marker: written only after a successful bootstrap.
           if [ -n "$BOOT_URI" ]; then
             if ERR="$(aws s3api head-object --bucket "$CFG_BUCKET" --key "$MARKER_KEY" 2>&1 >/dev/null)"; then
-              echo "Bootstrap marker found: s3://$CFG_BUCKET/$MARKER_KEY"
+              MARKER_HASH="$(aws s3 cp "s3://$CFG_BUCKET/$MARKER_KEY" - 2>/dev/null \
+                | jq -r '.bootstrapHash // empty' 2>/dev/null || true)"
+              if [ "$MARKER_HASH" = "$BOOT_HASH" ]; then
+                echo "Bootstrap marker found and matches the current bootstrap code."
+              else
+                need "bootstrap/artifacts changed since the last bootstrap (marker ${MARKER_HASH:-has no code hash}); re-applying it."
+              fi
             elif grep -qE '\(404\)|Not Found|NoSuchKey' <<<"$ERR"; then
               need "No bootstrap marker at s3://$CFG_BUCKET/$MARKER_KEY."
             else
@@ -245,7 +257,8 @@ jobs:
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg account "$ACCOUNT_ID" \
             --arg region "$AWS_REGION" \
-            '{completedAt: $completedAt, gitSha: $gitSha, run: $run, account: $account, region: $region}' \
+            --arg bootstrapHash "$BOOT_HASH" \
+            '{completedAt: $completedAt, gitSha: $gitSha, run: $run, account: $account, region: $region, bootstrapHash: $bootstrapHash}' \
             | aws s3 cp - "s3://$CFG_BUCKET/$MARKER_KEY" --content-type application/json --only-show-errors
           echo "Wrote bootstrap marker s3://$CFG_BUCKET/$MARKER_KEY."
 

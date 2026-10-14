@@ -77,8 +77,25 @@ bootstrap resumes where it stopped instead of leaving untracked buckets and role
 - After bootstrap, the `axoview-runner-discovery` policy includes read access to
   `complete.json` and `s3:ListBucket` on the bucket, so the check keeps working
   once the strong bootstrap policy is detached.
+- `complete.json` records a hash of `bootstrap/artifacts/*.tf`. When that code changes
+  (for example a trust policy), the next **Apply infrastructure** re-applies bootstrap
+  automatically, so the EC2 role needs the bootstrap policy again at that point.
 - To force a full re-bootstrap, delete `complete.json`. Never delete the state file
   while the resources it tracks still exist.
+
+### GitHub OIDC subject formats
+
+GitHub sends the OIDC `sub` claim in one of two forms:
+
+```text
+repo:KhoaDang-Dinh/infra_website:ref:refs/heads/dev
+repo:KhoaDang-Dinh@43160084/infra_website@1405449819:ref:refs/heads/dev   (with immutable owner/repo IDs)
+```
+
+Every role trusts both. The IDs are the `github_owner_id`, `github_repository_id` and
+`github_application_repository_id` bootstrap variables; check them with
+`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`. They never change, even if a
+repository is renamed or transferred.
 
 ## What bootstrap creates
 
