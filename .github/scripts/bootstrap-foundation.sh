@@ -1,22 +1,9 @@
 #!/usr/bin/env bash
-# Create or update the shared bootstrap foundation (bootstrap/artifacts) with
-# the EC2 runner's instance profile, before any OIDC role is assumed.
-#
-#   bootstrap-foundation.sh ensure   Apply infrastructure: create it the first
-#                                    time, repair it, or apply changed code.
-#   bootstrap-foundation.sh sync     Destroy workflows: apply changed code (from
-#                                    dev) so a permission fix to the Terraform
-#                                    roles reaches AWS before destroy uses
-#                                    them; never creates a first bootstrap.
-#
-# Needs AWS_REGION and TF_CONFIG_S3_URI, and runs from the repository root.
+# Create, repair or update the shared bootstrap foundation (bootstrap/artifacts)
+# with the EC2 runner's instance profile, before any OIDC role is assumed.
+# Used by Apply infrastructure. Needs AWS_REGION and TF_CONFIG_S3_URI, and runs
+# from the repository root.
 set -euo pipefail
-
-MODE="${1:-ensure}"
-case "$MODE" in
-  ensure|sync) ;;
-  *) echo "::error::Usage: $0 ensure|sync"; exit 1 ;;
-esac
 
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -103,10 +90,6 @@ if [ "$NEED_BOOTSTRAP" != "true" ]; then
   exit 0
 fi
 
-if [ "$MODE" = "sync" ] && { [ -z "$BOOT_URI" ] || [ "$FIRST_BOOTSTRAP" = "true" ]; }; then
-  echo "::error::Nothing has been bootstrapped yet (no marker under ${BOOT_URI:-TF_CONFIG_S3_URI}), so there is nothing to destroy with these roles. Run Apply infrastructure first."
-  exit 1
-fi
 
 # Bootstrap is shared by every environment, so its changes go
 # through dev first. Other branches (main) may only create it the

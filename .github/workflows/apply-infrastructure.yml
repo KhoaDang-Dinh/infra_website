@@ -125,7 +125,7 @@ jobs:
       # Runs with the EC2 instance profile, before any OIDC role is assumed.
       - name: Bootstrap AWS foundation when missing
         shell: bash
-        run: bash .github/scripts/bootstrap-foundation.sh ensure
+        run: bash .github/scripts/bootstrap-foundation.sh
 
       - name: Discover bootstrap contract from SSM
         id: stack

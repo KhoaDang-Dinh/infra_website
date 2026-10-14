@@ -81,10 +81,6 @@ bootstrap resumes where it stopped instead of leaving untracked buckets and role
   bootstrap automatically, so the EC2 role needs the bootstrap policy again at that point.
   Runs from `main` never re-apply it: they warn when `main` differs from what dev applied,
   and only the very first bootstrap may start there. See runbook step 4.
-- **Destroy dev infrastructure** does the same check before it assumes the dev Terraform
-  role, so a permission fix in `bootstrap/artifacts` (for example an IAM action that
-  destroy needs) reaches AWS without first running a dev apply. It never creates a first
-  bootstrap. **Destroy prod infrastructure** runs from `main`, so it only warns.
 - To force a full re-bootstrap, delete `complete.json`. Never delete the state file
   while the resources it tracks still exist.
 
