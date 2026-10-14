@@ -254,18 +254,26 @@ jobs:
           export TF_VAR_aws_region="$AWS_REGION"
           export TF_VAR_config_s3_uri="$TF_CONFIG_S3_URI"
 
-          OIDC_ARN="$(aws iam list-open-id-connect-providers \
-            --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn | [0]" \
-            --output text)"
-          if [ -n "$OIDC_ARN" ] && [ "$OIDC_ARN" != "None" ]; then
-            export TF_VAR_github_oidc_provider_arn="$OIDC_ARN"
-          fi
-
           terraform init -input=false -reconfigure \
             -backend-config="bucket=$CFG_BUCKET" \
             -backend-config="key=$STATE_KEY" \
             -backend-config="region=$CFG_REGION" \
             -backend-config="use_lockfile=true"
+
+          # Reuse an existing GitHub OIDC provider only when this state does not
+          # manage it. If bootstrap created it, passing its ARN would flip the
+          # resource's count to 0 and Terraform would delete the provider,
+          # breaking every OIDC login.
+          if terraform state list 2>/dev/null | grep -qF 'aws_iam_openid_connect_provider.github[0]'; then
+            echo "GitHub OIDC provider is managed by bootstrap; leaving it to Terraform."
+          else
+            OIDC_ARN="$(aws iam list-open-id-connect-providers \
+              --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn | [0]" \
+              --output text)"
+            if [ -n "$OIDC_ARN" ] && [ "$OIDC_ARN" != "None" ]; then
+              export TF_VAR_github_oidc_provider_arn="$OIDC_ARN"
+            fi
+          fi
           "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
           if ! terraform apply -input=false -auto-approve tfplan; then
             echo "::error::Bootstrap apply failed. Its state is saved in s3://$CFG_BUCKET/$STATE_KEY, so re-running resumes where it stopped."
