@@ -25,7 +25,9 @@ DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
 
 `DEV_ALLOWED_IPV4_CIDRS_JSON` is the user's/browser's public egress CIDR. It is not the self-hosted runner IP unless that runner is intentionally the browser/client.
 
-Or keep these in tfvars files in your own bucket via `TF_CONFIG_S3_URI`; see [bootstrap.md](bootstrap.md#optional-terraform-config-files-in-your-own-s3-bucket).
+Also set `TF_CONFIG_S3_URI` to a bucket you own (e.g. `s3://my-config-bucket/axoview`). Bootstrap keeps its
+Terraform state and completion marker there, and the bucket can also hold your tfvars files; see
+[bootstrap.md](bootstrap.md#bootstrap-state-and-completion-marker).
 
 ## 2. Bootstrap AWS trust and shared artifact storage
 
