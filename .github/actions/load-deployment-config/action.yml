@@ -116,7 +116,7 @@ runs:
         {
           echo "## Deployment configuration"
           echo
-          echo "- Environment: `$TARGET_ENV`"
-          echo "- Source: SSM `$PREFIX/*`"
-          echo "- Contract: `$COMPONENT`"
+          echo "- Environment: \`$TARGET_ENV\`"
+          echo "- Source: SSM \`$PREFIX/*\`"
+          echo "- Contract: \`$COMPONENT\`"
         } >> "$GITHUB_STEP_SUMMARY"

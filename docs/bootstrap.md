@@ -105,7 +105,9 @@ The stack creates:
 - GitHub Actions OIDC trust;
 - immutable Axoview artifact S3/ECR storage;
 - the versioned Terraform state bucket;
-- branch-scoped dev and production Terraform roles;
+- branch-scoped dev and production Terraform roles: `PowerUserAccess` plus IAM on their
+  own environment's roles only (`axoview-dev-*` or `axoview-prod-*`; never
+  `axoview-github-*`);
 - dev and production deployment roles;
 - a read-only runner-discovery IAM policy;
 - a generated SSM bootstrap contract.
@@ -129,7 +131,8 @@ Bucket names and role ARNs therefore do not need to be copied into GitHub variab
 
 ```text
 EC2 instance profile
-  -> bootstrap + SSM discovery
+  -> bootstrap (build and teardown) + SSM discovery
+  -> deleting the axoview-<env>-* IAM roles during an environment destroy
 
 GitHub Actions OIDC
   -> terraform-dev / terraform-prod
@@ -139,3 +142,7 @@ GitHub Actions OIDC
 The self-hosted runner must be online before running the AWS workflows.
 
 Remote state uses the S3 backend with `use_lockfile=true`; DynamoDB state locking is not used.
+
+Teardown mirrors the build: `.github/scripts/bootstrap-foundation.sh` runs `apply` in
+**Apply infrastructure** and `destroy` in **Destroy shared infrastructure**, with the same
+state location, backend and inputs, as the EC2 instance profile. See runbook section 10.

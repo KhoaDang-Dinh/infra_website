@@ -37,7 +37,7 @@ elif grep -q 'no matching Route ?53 Hosted Zone\|no matching Route 53 Hosted Zon
 elif grep -q 'dev_allowed_ipv4_cidrs' <<<"$TEXT"; then
   HINT="DEV_ALLOWED_IPV4_CIDRS_JSON must be a JSON list of CIDRs, e.g. [\"203.0.113.10/32\"]."
 elif grep -qi 'AccessDenied\|not authorized to perform' <<<"$TEXT"; then
-  HINT="The Terraform role lacks a permission named above. Bootstrap code changes are applied from dev; check that the last Apply from dev re-applied bootstrap."
+  HINT="The role named above lacks that permission. Terraform role permissions live in bootstrap/artifacts (terraform_iam_management for IAM): add the action there and merge to dev. The next Apply infrastructure or Destroy dev infrastructure run from dev re-applies bootstrap with the EC2 instance profile (it needs the bootstrap policy attached)."
 fi
 
 encode() { local s="$1"; s="${s//'%'/'%25'}"; s="${s//$'\r'/'%0D'}"; s="${s//$'\n'/'%0A'}"; printf '%s' "$s"; }

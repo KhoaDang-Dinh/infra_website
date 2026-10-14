@@ -189,11 +189,11 @@ jobs:
           {
             echo "## Axoview artifact release"
             echo
-            echo "- Source branch: `${{ inputs.app_ref }}`"
-            echo "- Git SHA: `$APP_SHA`"
-            echo "- Frontend: `s3://$ARTIFACT_BUCKET/releases/$APP_SHA/frontend/`"
-            echo "- Backend: `$IMAGE_URI@$IMAGE_DIGEST`"
-            echo "- Manifest: `s3://$ARTIFACT_BUCKET/releases/$APP_SHA/release-manifest.json`"
+            echo "- Source branch: \`${{ inputs.app_ref }}\`"
+            echo "- Git SHA: \`$APP_SHA\`"
+            echo "- Frontend: \`s3://$ARTIFACT_BUCKET/releases/$APP_SHA/frontend/\`"
+            echo "- Backend: \`$IMAGE_URI@$IMAGE_DIGEST\`"
+            echo "- Manifest: \`s3://$ARTIFACT_BUCKET/releases/$APP_SHA/release-manifest.json\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:

@@ -304,14 +304,37 @@ jobs:
           fi
 
       - name: Terraform destroy plan
+        id: plan
         if: ${{ steps.resources.outputs.empty != 'true' }}
         working-directory: envs/dev
         shell: bash
         run: |
           set -euo pipefail
 
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan
+          # Terraform (this OIDC role) destroys everything except the IAM roles;
+          # the EC2 runner role deletes those in "Delete IAM roles" below. The
+          # roles depend on no other resource here, so targeting every other
+          # resource never pulls them into this plan.
+          mapfile -t TARGETS < <(terraform show -json | jq -r '
+            [.. | objects
+             | select(.mode? == "managed" and .address? != null and .type? != null and .type != "aws_iam_role")
+             | .address | sub("\\[[^\\]]*\\]$"; "")] | unique[] | "-target=" + .')
+          if [ "${#TARGETS[@]}" -eq 0 ]; then
+            echo "Only IAM roles are left in the state; nothing for Terraform to destroy."
+            echo "infra=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "infra=true" >> "$GITHUB_OUTPUT"
+
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan "${TARGETS[@]}"
           terraform show -json destroy.tfplan > destroy-plan.json
+
+          ROLE_DELETES="$(jq '[.resource_changes[]? | select(.type == "aws_iam_role"
+            and (.change.actions | index("delete")) != null)] | length' destroy-plan.json)"
+          if [ "$ROLE_DELETES" -ne 0 ]; then
+            echo "::error::The Terraform destroy plan includes IAM roles; they are deleted by the runner role instead."
+            exit 1
+          fi
 
           CREATES_OR_UPDATES="$(jq '[
             .resource_changes[]? |
@@ -336,18 +359,25 @@ jobs:
           {
             echo "## Dev destroy plan"
             echo
-            echo "- State: `s3://$TF_STATE_BUCKET/envs/dev/terraform.tfstate`"
-            echo "- Managed resources scheduled for deletion: `$DELETE_COUNT`"
+            echo "- State: \`s3://$TF_STATE_BUCKET/envs/dev/terraform.tfstate\`"
+            echo "- Managed resources scheduled for deletion: \`$DELETE_COUNT\`"
             echo "- Bootstrap artifact/state/ECR resources: preserved"
             echo "- Global Route 53 zone: preserved"
-            echo "- Application data deletion allowed: `${{ inputs.allow_data_destroy }}`"
+            echo "- Application data deletion allowed: \`${{ inputs.allow_data_destroy }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Terraform destroy
-        if: ${{ steps.resources.outputs.empty != 'true' }}
+        if: ${{ steps.resources.outputs.empty != 'true' && steps.plan.outputs.infra == 'true' }}
         working-directory: envs/dev
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan
+
+      # Runs with the EC2 instance profile (the script drops the OIDC session
+      # for its AWS calls). Only roles named axoview-dev-* in this state.
+      - name: Delete IAM roles with the runner role
+        if: ${{ steps.resources.outputs.empty != 'true' }}
+        working-directory: envs/dev
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/delete-env-roles.sh" dev
 
       - name: Verify dev state is empty
         working-directory: envs/dev
@@ -381,5 +411,5 @@ jobs:
             echo "- GitHub OIDC/IAM bootstrap: preserved"
             echo "- Global DNS hosted zone: preserved"
             echo
-            echo "Recreate with the existing **Apply infrastructure** workflow using target `dev`."
+            echo "Recreate with the existing **Apply infrastructure** workflow using target \`dev\`."
           } >> "$GITHUB_STEP_SUMMARY"

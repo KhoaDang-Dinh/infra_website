@@ -478,9 +478,16 @@ resource "aws_iam_role_policy_attachment" "terraform_prod_power_user" {
   policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
 }
 
+# PowerUserAccess excludes IAM, so each Terraform role gets the IAM actions its
+# environment stack needs for the roles it owns (axoview-<env>-eks-cluster,
+# -eks-nodes, -cloudwatch-observability, -app), and nothing else. Scoping to
+# axoview-<env>-* rather than axoview-* keeps the dev role away from the prod
+# roles and from the axoview-github-* roles that grant these permissions.
 data "aws_iam_policy_document" "terraform_iam_management" {
+  for_each = toset(["dev", "prod"])
+
   statement {
-    sid    = "ManageProjectRoles"
+    sid    = "ManageEnvironmentRoles"
     effect = "Allow"
     actions = [
       "iam:AttachRolePolicy",
@@ -491,14 +498,30 @@ data "aws_iam_policy_document" "terraform_iam_management" {
       "iam:GetRole",
       "iam:GetRolePolicy",
       "iam:ListAttachedRolePolicies",
+      # Terraform lists a role's instance profiles before deleting the role,
+      # so destroy fails with AccessDenied without it.
+      "iam:ListInstanceProfilesForRole",
       "iam:ListRolePolicies",
+      "iam:ListRoleTags",
       "iam:PassRole",
       "iam:PutRolePolicy",
       "iam:TagRole",
       "iam:UntagRole",
       "iam:UpdateAssumeRolePolicy",
+      "iam:UpdateRole",
+      "iam:UpdateRoleDescription",
     ]
-    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-*"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.project_name}-${each.key}-*"]
+  }
+
+  # EKS managed node groups put the node role in an instance profile named
+  # eks-<uuid>. EKS removes it with the node group; this covers a profile left
+  # behind, which Terraform must empty before it can delete the node role.
+  statement {
+    sid       = "ReleaseNodeRoleFromEksInstanceProfiles"
+    effect    = "Allow"
+    actions   = ["iam:RemoveRoleFromInstanceProfile"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/eks-*"]
   }
 
   statement {
@@ -512,13 +535,13 @@ data "aws_iam_policy_document" "terraform_iam_management" {
 resource "aws_iam_role_policy" "terraform_dev_iam" {
   name   = "${var.project_name}-terraform-iam"
   role   = aws_iam_role.terraform_dev.id
-  policy = data.aws_iam_policy_document.terraform_iam_management.json
+  policy = data.aws_iam_policy_document.terraform_iam_management["dev"].json
 }
 
 resource "aws_iam_role_policy" "terraform_prod_iam" {
   name   = "${var.project_name}-terraform-iam"
   role   = aws_iam_role.terraform_prod.id
-  policy = data.aws_iam_policy_document.terraform_iam_management.json
+  policy = data.aws_iam_policy_document.terraform_iam_management["prod"].json
 }
 
 data "aws_iam_policy_document" "terraform_state_dev" {
