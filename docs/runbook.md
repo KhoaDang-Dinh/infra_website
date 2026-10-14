@@ -122,13 +122,13 @@ reviewers there).
 
 ### Which Terraform config each run loads
 
-| Run | Branch | Stack | tfvars from `TF_CONFIG_S3_URI` |
+| Run | Branch | Stack | Inputs (under `TF_CONFIG_S3_URI`) |
 |---|---|---|---|
-| Apply infrastructure, target `global` | `main` | `global/dns` | `global.tfvars` |
-| Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` |
-| Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` |
-| Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars` |
-| Destroy prod infrastructure | `main` | `envs/prod` | `prod.tfvars` |
+| Apply infrastructure, target `global` | `main` | `global/dns` | `global.tfvars` if present, else GitHub variables; saves `applied/global.tfvars.json` |
+| Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` if present, else GitHub variables; saves `applied/dev.tfvars.json` |
+| Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` if present, else GitHub variables; saves `applied/prod.tfvars.json` |
+| Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables |
+| Destroy prod infrastructure | `main` | `envs/prod` | `prod.tfvars`, else `applied/prod.tfvars.json`, else GitHub variables |
 | Deploy Axoview release / Deploy website | `dev` or `main` | none | none (SSM contract only) |
 
 Nothing else runs Terraform against the environment stacks.
