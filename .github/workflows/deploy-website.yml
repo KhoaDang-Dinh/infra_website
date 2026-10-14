@@ -115,9 +115,9 @@ jobs:
           {
             echo "## Website deployment"
             echo
-            echo "- Environment: `${{ inputs.environment }}`"
-            echo "- Release: `$RELEASE_SHA`"
-            echo "- URL: `$PUBLIC_BASE_URL`"
-            echo "- Frontend bucket: `$FRONTEND_BUCKET`"
-            echo "- CloudFront distribution: `$CLOUDFRONT_DISTRIBUTION_ID`"
+            echo "- Environment: \`${{ inputs.environment }}\`"
+            echo "- Release: \`$RELEASE_SHA\`"
+            echo "- URL: \`$PUBLIC_BASE_URL\`"
+            echo "- Frontend bucket: \`$FRONTEND_BUCKET\`"
+            echo "- CloudFront distribution: \`$CLOUDFRONT_DISTRIBUTION_ID\`"
           } >> "$GITHUB_STEP_SUMMARY"

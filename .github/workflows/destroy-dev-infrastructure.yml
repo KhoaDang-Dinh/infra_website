@@ -120,6 +120,14 @@ jobs:
         with:
           terraform_wrapper: false
 
+      # The Terraform role's permissions come from bootstrap/artifacts. When
+      # that code changed since the last bootstrap (e.g. an IAM action the
+      # destroy needs), apply it now with the EC2 instance profile, before the
+      # role is assumed, so a permission fix does not wait for a dev apply.
+      - name: Sync bootstrap roles with this branch
+        shell: bash
+        run: bash .github/scripts/bootstrap-foundation.sh sync
+
       - name: Discover bootstrap contract from SSM
         id: bootstrap
         shell: bash
@@ -336,11 +344,11 @@ jobs:
           {
             echo "## Dev destroy plan"
             echo
-            echo "- State: `s3://$TF_STATE_BUCKET/envs/dev/terraform.tfstate`"
-            echo "- Managed resources scheduled for deletion: `$DELETE_COUNT`"
+            echo "- State: \`s3://$TF_STATE_BUCKET/envs/dev/terraform.tfstate\`"
+            echo "- Managed resources scheduled for deletion: \`$DELETE_COUNT\`"
             echo "- Bootstrap artifact/state/ECR resources: preserved"
             echo "- Global Route 53 zone: preserved"
-            echo "- Application data deletion allowed: `${{ inputs.allow_data_destroy }}`"
+            echo "- Application data deletion allowed: \`${{ inputs.allow_data_destroy }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Terraform destroy
@@ -381,5 +389,5 @@ jobs:
             echo "- GitHub OIDC/IAM bootstrap: preserved"
             echo "- Global DNS hosted zone: preserved"
             echo
-            echo "Recreate with the existing **Apply infrastructure** workflow using target `dev`."
+            echo "Recreate with the existing **Apply infrastructure** workflow using target \`dev\`."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -127,6 +127,12 @@ jobs:
         with:
           terraform_wrapper: false
 
+      # Bootstrap changes are applied from dev. From main this only checks:
+      # it warns when main's bootstrap/artifacts differs from what dev applied.
+      - name: Check bootstrap roles match this branch
+        shell: bash
+        run: bash .github/scripts/bootstrap-foundation.sh sync
+
       - name: Discover bootstrap contract from SSM
         id: bootstrap
         shell: bash

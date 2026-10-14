@@ -209,7 +209,7 @@ else GitHub variables).
 | Confirmation | `DESTROY DEV` | `DESTROY PROD` | `DESTROY SHARED` |
 | Gate | `dev` environment rules | `prod` environment rules | `prod` environment rules |
 | Refuses when | app data exists (unless `allow_data_destroy`) | same | dev or prod still has resources; releases exist (unless `allow_release_artifacts_destroy`) |
-| Identity | dev Terraform role (OIDC) | prod Terraform role (OIDC) | zone: prod Terraform role; bootstrap: EC2 instance profile |
+| Identity | dev Terraform role (OIDC); changed bootstrap code is applied first with the EC2 instance profile | prod Terraform role (OIDC) | zone: prod Terraform role; bootstrap: EC2 instance profile |
 
 The prod workflow switches off the ALB's deletion protection only after the
 confirmation, data check and a deletes-only destroy plan have all passed. If the
