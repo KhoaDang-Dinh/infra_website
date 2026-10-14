@@ -31,6 +31,8 @@ jobs:
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
+      # Optional: force which existing hosted zone global/dns adopts.
+      ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
       DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
       # Optional S3 folder with global.tfvars / dev.tfvars / prod.tfvars.
       TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
@@ -397,6 +399,100 @@ jobs:
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
           terraform init             -backend-config="bucket=$TF_STATE_BUCKET"             -backend-config="key=${{ steps.stack.outputs.key }}"             -backend-config="region=$AWS_REGION"             -backend-config="use_lockfile=true"
+
+      # target=global only. Adopt the hosted zone the domain is delegated to
+      # instead of creating a duplicate, and remove a duplicate that an
+      # earlier run created, but only if it is still empty (NS and SOA only).
+      - name: Resolve Route 53 hosted zone
+        if: ${{ inputs.target == 'global' }}
+        working-directory: global/dns
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DOMAIN="${TF_VAR_root_domain:-}"
+          VARFILE="$(grep -o -- '-var-file=[^ ]*' <<<"${TF_CLI_ARGS_plan:-}" | cut -d= -f2 || true)"
+          if [ -z "$DOMAIN" ] && [ -n "$VARFILE" ]; then
+            case "$VARFILE" in
+              *.json) DOMAIN="$(jq -r '.root_domain // empty' "$VARFILE")" ;;
+              *) DOMAIN="$(sed -nE 's/^[[:space:]]*root_domain[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$VARFILE" | head -n1)" ;;
+            esac
+          fi
+          DOMAIN="${DOMAIN%.}"
+          test -n "$DOMAIN" || { echo "::error::root_domain is not set."; exit 1; }
+
+          sorted_ns() { tr '[:upper:]' '[:lower:]' | sed 's/\.$//' | sort | tr '\n' ' '; }
+
+          # Public hosted zones with exactly this name.
+          ZONES="$(aws route53 list-hosted-zones-by-name --dns-name "$DOMAIN." --output json \
+            | jq -r --arg n "$DOMAIN." '.HostedZones[] | select(.Name == $n and (.Config.PrivateZone | not)) | .Id | sub("^/hostedzone/"; "")')"
+
+          # The zone this state created, if any.
+          MANAGED="$(terraform show -json 2>/dev/null \
+            | jq -r '[.values.root_module.resources[]? | select(.mode == "managed" and .type == "aws_route53_zone") | .values.zone_id][0] // empty')"
+
+          # The zone the domain is actually delegated to, per public DNS.
+          DELEGATED_NS="$(curl -fsS --max-time 10 "https://dns.google/resolve?name=$DOMAIN&type=NS" 2>/dev/null \
+            | jq -r '.Answer[]? | select(.type == 2) | .data' | sorted_ns || true)"
+          DELEGATED=""
+          for z in $ZONES; do
+            NS="$(aws route53 get-hosted-zone --id "$z" --query 'DelegationSet.NameServers' --output text | tr '\t' '\n' | sorted_ns)"
+            echo "Zone $z nameservers: $NS"
+            if [ -n "$DELEGATED_NS" ] && [ "$NS" = "$DELEGATED_NS" ]; then DELEGATED="$z"; fi
+          done
+          echo "Public delegation for $DOMAIN: ${DELEGATED_NS:-unknown}"
+
+          EXTERNAL="$(grep -vxF "${MANAGED:-none}" <<<"$ZONES" | grep . || true)"
+          N_EXTERNAL="$(grep -c . <<<"$EXTERNAL" || true)"
+
+          if [ -n "${ROUTE53_ZONE_ID:-}" ]; then
+            grep -qxF "$ROUTE53_ZONE_ID" <<<"$ZONES" || {
+              echo "::error::ROUTE53_ZONE_ID $ROUTE53_ZONE_ID is not a public hosted zone named $DOMAIN."
+              exit 1
+            }
+            CHOSEN="$ROUTE53_ZONE_ID"; WHY="ROUTE53_ZONE_ID"
+          elif [ -n "$DELEGATED" ]; then
+            CHOSEN="$DELEGATED"; WHY="the domain is delegated to it"
+          elif [ "$N_EXTERNAL" -eq 1 ]; then
+            CHOSEN="$EXTERNAL"; WHY="it is the only zone Terraform did not create"
+          elif [ "$N_EXTERNAL" -eq 0 ]; then
+            CHOSEN="$MANAGED"; WHY="no other zone exists"
+          else
+            echo "::error::Several hosted zones are named $DOMAIN and none matches the public delegation: $(tr '\n' ' ' <<<"$EXTERNAL")"
+            echo "::error::Set the GitHub variable ROUTE53_ZONE_ID to the one your registrar points at."
+            exit 1
+          fi
+
+          if [ -z "$CHOSEN" ] || [ "$CHOSEN" = "$MANAGED" ]; then
+            echo "Using the Terraform-managed zone ${MANAGED:-(to be created)} ($WHY)."
+            if [ -n "$EXTERNAL" ]; then
+              echo "::warning::Other hosted zones named $DOMAIN exist outside Terraform and are left untouched: $(tr '\n' ' ' <<<"$EXTERNAL")"
+            fi
+            exit 0
+          fi
+
+          # Deleting a zone needs positive evidence: public DNS confirms the
+          # domain points at the other zone, or the operator named it.
+          if [ -n "$MANAGED" ] && [ "$WHY" != "the domain is delegated to it" ] && [ "$WHY" != "ROUTE53_ZONE_ID" ]; then
+            echo "::error::Two hosted zones are named $DOMAIN: $MANAGED (created by Terraform) and $CHOSEN. Public DNS did not confirm which one the domain uses."
+            echo "::error::Set the GitHub variable ROUTE53_ZONE_ID to the zone your registrar points at, then re-run."
+            exit 1
+          fi
+
+          echo "Adopting existing zone $CHOSEN ($WHY)."
+          echo "TF_VAR_existing_zone_id=$CHOSEN" >> "$GITHUB_ENV"
+
+          if [ -n "$MANAGED" ]; then
+            RECORDS="$(aws route53 get-hosted-zone --id "$MANAGED" --query 'HostedZone.ResourceRecordSetCount' --output text)"
+            if [ "$RECORDS" -gt 2 ]; then
+              echo "::error::Terraform created zone $MANAGED, which duplicates $CHOSEN but holds $RECORDS records. Not deleting it; move or remove its records, or set ROUTE53_ZONE_ID=$MANAGED to keep it."
+              exit 1
+            fi
+            ADDRESS="$(terraform state list | grep -E '^aws_route53_zone\.this(\[0\])?$' | head -n1)"
+            terraform state rm "$ADDRESS"
+            aws route53 delete-hosted-zone --id "$MANAGED" >/dev/null
+            echo "::notice::Deleted duplicate hosted zone $MANAGED (created by Terraform, NS/SOA only). Using $CHOSEN."
+          fi
 
       - name: Set deployment role
         if: ${{ inputs.target != 'global' }}

@@ -6,7 +6,9 @@ name: Destroy shared infrastructure
 #                        created it), runner-discovery policy, Terraform state
 #                        bucket, release artifact bucket, ECR repository and
 #                        images, SSM bootstrap contract.
-#   global/dns           the Route 53 hosted zone, only with destroy_dns_zone.
+#   global/dns           the zone-ID contract, and the Route 53 hosted zone only
+#                        with destroy_dns_zone and only if Terraform created it
+#                        (an adopted zone is never deleted).
 #
 # Order and guards:
 #   1. approve           waits on the GitHub `prod` environment's rules.
@@ -201,8 +203,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sed -i '/lifecycle {/,/}/d' main.tf
-          if grep -q prevent_destroy main.tf; then
+          # Flip the flag in place; deleting the whole lifecycle block would
+          # also cut into the data source's postcondition block.
+          sed -i 's/prevent_destroy *= *true/prevent_destroy = false/' main.tf
+          if grep -q 'prevent_destroy *= *true' main.tf; then
             echo "::error::Could not lift prevent_destroy in global/dns/main.tf."
             exit 1
           fi
