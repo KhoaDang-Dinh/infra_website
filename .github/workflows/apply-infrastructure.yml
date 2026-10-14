@@ -402,6 +402,24 @@ jobs:
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform apply -auto-approve tfplan
 
+      # Record exactly which inputs this apply used, read from the plan itself.
+      # Destroy workflows fall back to it when there is no <target>.tfvars.
+      - name: Save applied Terraform config to S3
+        if: ${{ env.TF_CONFIG_S3_URI != '' }}
+        working-directory: ${{ steps.stack.outputs.dir }}
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+
+          DEST="${TF_CONFIG_S3_URI%/}/applied/$TARGET.tfvars.json"
+          terraform show -json tfplan | jq '.variables | map_values(.value)' > applied.tfvars.json
+          aws s3 cp applied.tfvars.json "$DEST" --content-type application/json --only-show-errors
+          echo "Saved the inputs of this apply to $DEST."
+          # shellcheck disable=SC2016
+          printf -- '- Applied inputs saved to `%s`\n' "$DEST" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Outputs
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform output
