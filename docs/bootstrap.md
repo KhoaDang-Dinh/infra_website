@@ -28,31 +28,30 @@ Important:
 - `DEV_ALLOWED_IPV4_CIDRS_JSON` contains the public egress CIDR(s) of the **user/browser that needs to open the dev site**.
 - Do **not** substitute the EC2 runner's public IP unless the runner itself is intentionally the dev viewer.
 
-### Optional: Terraform config files in your own S3 bucket
+### Terraform inputs and what is saved in S3
 
-Instead of `ROOT_DOMAIN` and `DEV_ALLOWED_IPV4_CIDRS_JSON`, you can keep one
-tfvars file per stack in an S3 bucket you own and point one variable at it:
+The operator inputs are `root_domain` (every stack) and `dev_allowed_ipv4_cidrs` (dev).
+They come from the GitHub variables `ROOT_DOMAIN` and `DEV_ALLOWED_IPV4_CIDRS_JSON`;
+no file has to exist. With `TF_CONFIG_S3_URI=s3://my-config-bucket/axoview` the
+workflows also use that bucket:
 
-```text
-TF_CONFIG_S3_URI=s3://my-config-bucket/axoview
-```
+| Object | Written by | Read by |
+|---|---|---|
+| `axoview/<target>.tfvars` | you, **optional** | Apply and Destroy; overrides the GitHub variables for anything it sets |
+| `axoview/applied/<target>.tfvars.json` | Apply, after every successful apply (the exact inputs, from the plan) | Destroy, when there is no `<target>.tfvars` |
+| `axoview/bootstrap/…` | Apply (bootstrap state and completion marker) | Apply |
 
-```bash
-aws s3 cp config/global.tfvars.example s3://my-config-bucket/axoview/global.tfvars   # then edit
-aws s3 cp config/dev.tfvars.example    s3://my-config-bucket/axoview/dev.tfvars
-aws s3 cp config/prod.tfvars.example   s3://my-config-bucket/axoview/prod.tfvars
-```
-
-- **Apply infrastructure** and both **Destroy** workflows download
-  `<TF_CONFIG_S3_URI>/<target>.tfvars` after assuming the Terraform role and pass
-  it to `terraform plan`. The file wins over the GitHub variables for anything it sets.
-- Only `AWS_REGION` stays required in GitHub. A missing file fails the run.
-- The file may not set `aws_region`, `artifact_bucket_name`, `ecr_repository_name`,
+- Order of precedence: `<target>.tfvars`, then (destroy only) `applied/<target>.tfvars.json`,
+  then GitHub variables. A run fails early, naming the variable, only when a required
+  input has no source at all.
+- `<target>.tfvars` may not set `aws_region`, `artifact_bucket_name`, `ecr_repository_name`,
   `deployment_role_arn` or `release_sha`; those come from SSM, and the run fails if it tries.
+  The same keys are dropped when a destroy reads the applied record.
+- Templates for the optional files are in `config/*.tfvars.example`.
 - Access: the Terraform roles have `PowerUserAccess`, so a bucket in the **same account**
-  works with no extra policy. A bucket in another account needs a bucket policy that
-  grants `s3:GetObject` to both `axoview-github-terraform-*` roles. Turn on bucket
-  versioning: the run summary records the S3 version and SHA-256 of the file it used.
+  works with no extra policy. A bucket in another account needs a bucket policy granting
+  `s3:GetObject` and `s3:PutObject` to both `axoview-github-terraform-*` roles. Turn on bucket
+  versioning so earlier applied records and bootstrap state can be recovered.
 
 ### Bootstrap state and completion marker
 

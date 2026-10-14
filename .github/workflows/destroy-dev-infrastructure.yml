@@ -166,6 +166,7 @@ jobs:
         with:
           config-uri: ${{ env.TF_CONFIG_S3_URI }}
           target: dev
+          use-applied: "true"
 
       - name: Terraform init
         working-directory: envs/dev

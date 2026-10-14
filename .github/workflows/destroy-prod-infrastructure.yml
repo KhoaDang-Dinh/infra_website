@@ -1,7 +1,8 @@
 name: Destroy prod infrastructure
 
-# Tears down the prod environment stack (envs/prod) using the same
-# <TF_CONFIG_S3_URI>/prod.tfvars file that Apply infrastructure uses.
+# Tears down the prod environment stack (envs/prod) with the inputs the last
+# prod apply used: <TF_CONFIG_S3_URI>/prod.tfvars if you keep one, else the
+# applied/prod.tfvars.json that Apply infrastructure saved, else GitHub variables.
 #
 # Preserved on purpose:
 #   - global Route 53 zone (global/dns has prevent_destroy; deleting it would
@@ -53,6 +54,7 @@ jobs:
     timeout-minutes: 120
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
+      ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
       TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
 
     steps:
@@ -83,12 +85,6 @@ jobs:
             exit 1
           }
 
-          # Destroy must evaluate the stack with the same inputs apply used,
-          # so this workflow only runs from the S3 config file.
-          test -n "${TF_CONFIG_S3_URI:-}" || {
-            echo "::error::Set TF_CONFIG_S3_URI (e.g. s3://my-config-bucket/axoview) with prod.tfvars in it."
-            exit 1
-          }
 
       - name: Ensure self-hosted runner prerequisites
         shell: bash
@@ -179,6 +175,7 @@ jobs:
             echo "TF_VAR_artifact_bucket_name=$ARTIFACT_BUCKET"
             echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
             echo "TF_VAR_deployment_role_arn=$DEPLOY_ROLE"
+            if [ -n "${ROOT_DOMAIN:-}" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN"; fi
           } >> "$GITHUB_ENV"
 
           echo "role=$TF_ROLE" >> "$GITHUB_OUTPUT"
@@ -200,6 +197,7 @@ jobs:
         with:
           config-uri: ${{ env.TF_CONFIG_S3_URI }}
           target: prod
+          use-applied: "true"
 
       - name: Terraform init
         working-directory: envs/prod
@@ -297,7 +295,7 @@ jobs:
           {
             echo "## Prod destroy plan"
             echo
-            printf -- '- Config: `%s/prod.tfvars`\n' "${TF_CONFIG_S3_URI%/}"
+            printf -- '- Config source: `%s`\n' "${{ steps.config.outputs.source }}"
             printf -- '- State: `s3://%s/envs/prod/terraform.tfstate`\n' "$TF_STATE_BUCKET"
             printf -- '- Managed resources scheduled for deletion: `%s`\n' "$DELETE_COUNT"
             printf -- '- Application data deletion allowed: `%s`\n' "${{ inputs.allow_data_destroy }}"

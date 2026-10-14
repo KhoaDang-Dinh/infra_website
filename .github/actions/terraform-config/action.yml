@@ -1,82 +1,144 @@
-name: Load Terraform config from S3
+name: Load Terraform config
 description: >-
-  Download the operator tfvars file for one stack from S3 and make every
-  later `terraform plan` in the job use it. Does nothing when no URI is set.
+  Resolve the operator inputs for one stack and make every later
+  `terraform plan` in the job use them. Sources, highest first:
+  <TF_CONFIG_S3_URI>/<target>.tfvars (optional override you maintain),
+  <TF_CONFIG_S3_URI>/applied/<target>.tfvars.json (only with use-applied:
+  the inputs of the last successful apply), then GitHub variables.
+  Fails early, naming what to set, when a required input has no source.
 
 inputs:
   config-uri:
-    description: S3 folder holding <target>.tfvars files, e.g. s3://my-bucket/config (the TF_CONFIG_S3_URI variable). Empty skips loading.
+    description: The TF_CONFIG_S3_URI variable, e.g. s3://my-bucket/config. Empty means GitHub variables only.
     required: false
     default: ""
   target:
     description: Stack name, which is also the file name without extension (global, dev or prod).
     required: true
+  use-applied:
+    description: "true to fall back to the inputs saved by the last successful Apply infrastructure (used by the destroy workflows)."
+    required: false
+    default: "false"
 
 outputs:
-  loaded:
-    description: "true when a config file was downloaded and applied."
-    value: ${{ steps.load.outputs.loaded }}
+  source:
+    description: Where the inputs came from (override, applied or github-variables).
+    value: ${{ steps.load.outputs.source }}
 
 runs:
   using: composite
   steps:
-    - name: Load ${{ inputs.target }}.tfvars from S3
+    - name: Resolve ${{ inputs.target }} inputs
       id: load
       shell: bash
       env:
         CONFIG_URI: ${{ inputs.config-uri }}
         TARGET: ${{ inputs.target }}
+        USE_APPLIED: ${{ inputs.use-applied }}
       run: |
         set -euo pipefail
-
-        if [ -z "$CONFIG_URI" ]; then
-          echo "TF_CONFIG_S3_URI is not set; using GitHub variables only."
-          echo "loaded=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-
-        case "$CONFIG_URI" in
-          s3://?*) ;;
-          *) echo "::error::TF_CONFIG_S3_URI must look like s3://bucket/prefix (got '$CONFIG_URI')."; exit 1 ;;
-        esac
 
         case "$TARGET" in
           global|dev|prod) ;;
           *) echo "::error::Unknown Terraform target '$TARGET'."; exit 1 ;;
         esac
 
-        SOURCE="${CONFIG_URI%/}/$TARGET.tfvars"
-        BUCKET="${SOURCE#s3://}"; KEY="${BUCKET#*/}"; BUCKET="${BUCKET%%/*}"
-        FILE="$RUNNER_TEMP/axoview-$TARGET.tfvars"
-
-        if ! VERSION_ID="$(aws s3api head-object --bucket "$BUCKET" --key "$KEY" \
-              --query 'VersionId' --output text 2>/dev/null)"; then
-          echo "::error::$SOURCE does not exist or this role cannot read it. Upload it with: aws s3 cp $TARGET.tfvars $SOURCE"
-          exit 1
-        fi
-
-        aws s3 cp "$SOURCE" "$FILE" --only-show-errors
-
-        # These come from the SSM bootstrap contract and the workflow itself.
-        # Letting the file override them could point Terraform at another
-        # region, bucket or deploy role, so the file may not set them.
+        # Discovered from SSM or set by the workflow; no file may set them,
+        # or Terraform could be pointed at another region, bucket or role.
         RESERVED='aws_region|artifact_bucket_name|ecr_repository_name|deployment_role_arn|release_sha'
-        if grep -nE "^[[:space:]]*\"?($RESERVED)\"?[[:space:]]*=" "$FILE"; then
-          echo "::error::$SOURCE sets a workflow-owned variable (above). Remove it; it is discovered from SSM."
+
+        SOURCE_KIND="github-variables"
+        FILE=""
+        SOURCE=""
+
+        # exists <s3-uri>: 0 = present, 1 = absent, 2 = cannot read (prints why)
+        exists() {
+          local path="${1#s3://}" err
+          if err="$(aws s3api head-object --bucket "${path%%/*}" --key "${path#*/}" 2>&1 >/dev/null)"; then
+            return 0
+          elif grep -qE '\(404\)|Not Found|NoSuchKey' <<<"$err"; then
+            return 1
+          fi
+          echo "$err"
+          return 2
+        }
+
+        if [ -n "${CONFIG_URI:-}" ]; then
+          case "$CONFIG_URI" in
+            s3://?*) ;;
+            *) echo "::error::TF_CONFIG_S3_URI must look like s3://bucket/prefix (got '$CONFIG_URI')."; exit 1 ;;
+          esac
+
+          OVERRIDE="${CONFIG_URI%/}/$TARGET.tfvars"
+          APPLIED="${CONFIG_URI%/}/applied/$TARGET.tfvars.json"
+
+          rc=0; WHY="$(exists "$OVERRIDE")" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            FILE="$RUNNER_TEMP/axoview-$TARGET.tfvars"
+            aws s3 cp "$OVERRIDE" "$FILE" --only-show-errors
+            if grep -nE "^[[:space:]]*\"?($RESERVED)\"?[[:space:]]*=" "$FILE"; then
+              echo "::error::$OVERRIDE sets a workflow-owned variable (above). Remove it; it is discovered from SSM."
+              exit 1
+            fi
+            SOURCE_KIND="override"; SOURCE="$OVERRIDE"
+          elif [ "$rc" -eq 2 ]; then
+            echo "::error::Cannot read $OVERRIDE: $WHY"
+            exit 1
+          elif [ "$USE_APPLIED" = "true" ]; then
+            rc=0; WHY="$(exists "$APPLIED")" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              FILE="$RUNNER_TEMP/axoview-$TARGET.applied.tfvars.json"
+              aws s3 cp "$APPLIED" - --only-show-errors \
+                | jq 'del(.aws_region, .artifact_bucket_name, .ecr_repository_name, .deployment_role_arn, .release_sha)' > "$FILE"
+              SOURCE_KIND="applied"; SOURCE="$APPLIED"
+            elif [ "$rc" -eq 2 ]; then
+              echo "::error::Cannot read $APPLIED: $WHY"
+              exit 1
+            fi
+          fi
+        fi
+
+        # Required operator inputs for this stack: the file or a GitHub variable.
+        in_file() {
+          [ -n "$FILE" ] || return 1
+          case "$FILE" in
+            *.json) jq -e --arg k "$1" 'has($k) and .[$k] != null and .[$k] != ""' "$FILE" >/dev/null ;;
+            *) grep -qE "^[[:space:]]*\"?$1\"?[[:space:]]*=" "$FILE" ;;
+          esac
+        }
+        missing=""
+        check() {   # check <terraform variable> <GitHub variable>
+          local env_name="TF_VAR_$1"
+          if ! in_file "$1" && [ -z "${!env_name:-}" ]; then
+            missing="$missing $2"
+          fi
+        }
+        check root_domain ROOT_DOMAIN
+        if [ "$TARGET" = "dev" ]; then
+          check dev_allowed_ipv4_cidrs DEV_ALLOWED_IPV4_CIDRS_JSON
+        fi
+
+        if [ -n "$missing" ]; then
+          echo "::error::No value for:$missing. Set them as GitHub repository variables${CONFIG_URI:+, or in ${CONFIG_URI%/}/$TARGET.tfvars}."
           exit 1
         fi
 
-        # -var-file outranks TF_VAR_* environment values, so the file wins over
-        # GitHub variables for anything it sets.
-        echo "TF_CLI_ARGS_plan=-var-file=$FILE" >> "$GITHUB_ENV"
-        echo "loaded=true" >> "$GITHUB_OUTPUT"
+        if [ -n "$FILE" ]; then
+          # -var-file outranks TF_VAR_* values, so the file wins over GitHub
+          # variables for anything it sets.
+          echo "TF_CLI_ARGS_plan=-var-file=$FILE" >> "$GITHUB_ENV"
+          echo "Using $SOURCE ($SOURCE_KIND), with GitHub variables for anything it does not set."
+        else
+          echo "No $TARGET.tfvars in ${CONFIG_URI:-S3}; using GitHub variables."
+        fi
+        echo "source=$SOURCE_KIND" >> "$GITHUB_OUTPUT"
 
         # shellcheck disable=SC2016  # backticks are literal Markdown
         {
-          echo "### Terraform config"
+          echo "### Terraform config ($TARGET)"
           echo
-          printf -- '- Source: `%s`\n' "$SOURCE"
-          printf -- '- S3 version: `%s`\n' "$VERSION_ID"
-          printf -- '- SHA-256: `%s`\n' "$(sha256sum "$FILE" | cut -d' ' -f1)"
+          printf -- '- Source: `%s`\n' "${SOURCE:-GitHub variables}"
+          if [ -n "$FILE" ]; then
+            printf -- '- SHA-256: `%s`\n' "$(sha256sum "$FILE" | cut -d' ' -f1)"
+          fi
         } >> "$GITHUB_STEP_SUMMARY"
-        echo "Loaded $SOURCE (version $VERSION_ID)."
