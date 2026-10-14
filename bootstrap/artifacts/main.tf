@@ -396,6 +396,7 @@ data "aws_iam_policy_document" "deployer" {
     actions = [
       "cloudfront:CreateInvalidation",
       "cloudfront:GetDistribution",
+      "cloudfront:GetInvalidation", # aws cloudfront wait invalidation-completed
     ]
     resources = ["arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"]
   }

@@ -133,6 +133,23 @@ runs:
           exit 1
         fi
 
+    - name: Require a successful dev deployment before prod
+      if: ${{ inputs.environment == 'prod' }}
+      shell: bash
+      env:
+        RELEASE_SHA: ${{ inputs.release_sha }}
+      run: |
+        set -euo pipefail
+
+        # Written by Deploy Axoview release only after dev passed its smoke tests.
+        MARKER="releases/$RELEASE_SHA/promotions/dev.json"
+        if ! aws s3api head-object --bucket "$ARTIFACT_BUCKET" --key "$MARKER" >/dev/null 2>&1; then
+          echo "::error::Release $RELEASE_SHA has no successful dev deployment (s3://$ARTIFACT_BUCKET/$MARKER)."
+          echo "::error::Deploy it to dev first: Deploy Axoview release, environment=dev, from the dev branch."
+          exit 1
+        fi
+        echo "Dev deployment record found: s3://$ARTIFACT_BUCKET/$MARKER"
+
     - name: Validate frontend artifact
       shell: bash
       env:
