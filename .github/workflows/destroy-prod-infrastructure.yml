@@ -222,16 +222,20 @@ jobs:
             exit 0
           fi
 
-          ALB_ARN="$(terraform show -json | jq -r '
-            [.. | objects | select(.address? == "module.environment.aws_lb.api") | .values.arn]
-            | first // ""')"
-
+          # Read names from the state, not from outputs: after a failed apply
+          # the outputs can be empty, and a resource that was never created has
+          # no name at all. Empty names are skipped by the steps below.
+          STATE_JSON="$(terraform show -json)"
+          name_of() {
+            jq -r --arg a "$1" --arg k "$2" \
+              '[.. | objects | select(.address? == $a) | .values[$k]] | first // empty' <<<"$STATE_JSON"
+          }
           {
             echo "empty=false"
-            echo "frontend_bucket=$(terraform output -raw frontend_bucket_name)"
-            echo "data_bucket=$(terraform output -raw data_bucket_name)"
-            echo "dynamodb_table=$(terraform output -raw dynamodb_table_name)"
-            echo "alb_arn=$ALB_ARN"
+            echo "frontend_bucket=$(name_of module.environment.aws_s3_bucket.frontend bucket)"
+            echo "data_bucket=$(name_of module.environment.aws_s3_bucket.data bucket)"
+            echo "dynamodb_table=$(name_of module.environment.aws_dynamodb_table.app name)"
+            echo "alb_arn=$(name_of module.environment.aws_lb.api arn)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Guard application data
@@ -243,17 +247,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          S3_ITEMS="$(aws s3api list-object-versions \
-            --bucket "$DATA_BUCKET" \
-            --max-items 1 \
-            --output json | jq '([.Versions[]?, .DeleteMarkers[]?] | length)')"
+          S3_ITEMS=0
+          if [ -n "$DATA_BUCKET" ] && aws s3api head-bucket --bucket "$DATA_BUCKET" >/dev/null 2>&1; then
+            S3_ITEMS="$(aws s3api list-object-versions --bucket "$DATA_BUCKET" --max-items 1 --output json \
+              | jq '([.Versions[]?, .DeleteMarkers[]?] | length)')"
+          fi
 
-          DDB_ITEMS="$(aws dynamodb scan \
-            --table-name "$DYNAMODB_TABLE" \
-            --select COUNT \
-            --limit 1 \
-            --query Count \
-            --output text)"
+          DDB_ITEMS=0
+          if [ -n "$DYNAMODB_TABLE" ] && aws dynamodb describe-table --table-name "$DYNAMODB_TABLE" >/dev/null 2>&1; then
+            DDB_ITEMS="$(aws dynamodb scan --table-name "$DYNAMODB_TABLE" --select COUNT --limit 1 --query Count --output text)"
+          fi
 
           if [ "$S3_ITEMS" -gt 0 ] || [ "$DDB_ITEMS" -gt 0 ]; then
             echo "::error::Prod application data exists (S3 entries: $S3_ITEMS, DynamoDB items: $DDB_ITEMS)."
@@ -268,7 +271,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -destroy -out=destroy.tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan
           terraform show -json destroy.tfplan > destroy-plan.json
 
           CREATES_OR_UPDATES="$(jq '[
@@ -317,6 +320,11 @@ jobs:
 
           purge_versioned_bucket() {
             local bucket="$1" versions payload count
+
+            if [ -z "$bucket" ] || ! aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
+              echo "Skipping bucket '${bucket:-<never created>}': not in state or already deleted."
+              return 0
+            fi
             while true; do
               versions="$(aws s3api list-object-versions \
                 --bucket "$bucket" \
@@ -359,7 +367,8 @@ jobs:
       - name: Terraform destroy
         if: ${{ steps.resources.outputs.empty != 'true' }}
         working-directory: envs/prod
-        run: terraform apply -input=false -auto-approve destroy.tfplan
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan
 
       - name: Verify prod state is empty
         working-directory: envs/prod

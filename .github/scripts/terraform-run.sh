@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Run `terraform plan` with the given arguments. On failure, publish
-# Terraform's own error text as a GitHub error annotation (plus a hint for
-# known causes), so the reason shows on the run page and not only in the log.
+# Run `terraform plan` or `terraform apply` with the given arguments. On
+# failure, publish Terraform's own error text as a GitHub error annotation
+# (plus a hint for known causes), so the reason shows on the run page and not
+# only in the log.
 #
-#   terraform-plan.sh -out=tfplan
-#   terraform-plan.sh -destroy -out=destroy.tfplan
+#   terraform-run.sh plan -out=tfplan
+#   terraform-run.sh plan -destroy -out=destroy.tfplan
+#   terraform-run.sh apply -auto-approve tfplan
 set -uo pipefail
 
+CMD="${1:?usage: terraform-run.sh plan|apply [args...]}"; shift
+case "$CMD" in plan|apply) ;; *) echo "terraform-run.sh: unsupported command $CMD" >&2; exit 2 ;; esac
+
 ERR_FILE="$(mktemp)"
-terraform plan -input=false -no-color "$@" 2>"$ERR_FILE"
+terraform "$CMD" -input=false -no-color "$@" 2>"$ERR_FILE"
 rc=$?
 cat "$ERR_FILE" >&2
 [ "$rc" -eq 0 ] && exit 0
@@ -16,10 +21,14 @@ cat "$ERR_FILE" >&2
 # Terraform draws error blocks with box characters; keep only their text.
 # Alternation, not a bracket expression: these are multibyte characters.
 TEXT="$(sed -E 's/^(│|╷|╵) ?//' "$ERR_FILE" | grep -v '^[[:space:]]*$' | head -c 3000 || true)"
-[ -n "$TEXT" ] || TEXT="terraform plan exited with $rc and printed no error text; see the step log."
+[ -n "$TEXT" ] || TEXT="terraform $CMD exited with $rc and printed no error text; see the step log."
 
 HINT=""
-if grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
+if grep -qiE 'UnsupportedAvailabilityZone|availability zone.*(not supported|does not support)|local zone|-[a-z]{3}-[0-9][a-z]' <<<"$TEXT" && grep -qi 'eks\|subnet\|zone' <<<"$TEXT"; then
+  HINT="A subnet or node group landed in a zone EKS does not support (a Local Zone or an excluded AZ). modules/environment now selects Availability Zones that need no opt-in, so Local Zones are skipped; run Destroy dev infrastructure, then Apply again so the subnets are recreated in supported zones."
+elif grep -qi 'BucketNotEmpty' <<<"$TEXT"; then
+  HINT="A bucket still has objects or versions. The destroy workflows empty the frontend bucket, and the data bucket only with allow_data_destroy=true."
+elif grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
   HINT="Several hosted zones share the domain name. Run Apply infrastructure target=global from main: it adopts the zone the domain is delegated to, removes an empty duplicate Terraform created, and publishes the zone ID that the environments use."
 elif grep -q 'route53_zone_id' <<<"$TEXT" && grep -qi 'ParameterNotFound\|couldn.t find\|not found' <<<"$TEXT"; then
   HINT="global/dns has not published /axoview/global/route53_zone_id yet. Run Apply infrastructure target=global from main first."
@@ -32,6 +41,6 @@ elif grep -qi 'AccessDenied\|not authorized to perform' <<<"$TEXT"; then
 fi
 
 encode() { local s="$1"; s="${s//'%'/'%25'}"; s="${s//$'\r'/'%0D'}"; s="${s//$'\n'/'%0A'}"; printf '%s' "$s"; }
-echo "::error title=Terraform plan failed::$(encode "$TEXT")"
+echo "::error title=Terraform $CMD failed::$(encode "$TEXT")"
 [ -n "$HINT" ] && echo "::error title=Likely cause::$(encode "$HINT")"
 exit "$rc"
