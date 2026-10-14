@@ -85,20 +85,18 @@ Record the full 40-character Axoview Git SHA from the workflow summary.
 Run **Deploy Axoview release** from infra `dev`:
 
 ```text
-target=dev
+environment=dev
 release_sha=<full Axoview SHA>
 ```
 
-The workflow:
+The workflow reads the dev deployment contract from SSM (it runs no Terraform, so
+it needs no tfvars) and:
 
-- verifies the release exists;
-- records the SHA in Terraform state;
-- copies the static build into the dev frontend bucket;
-- invalidates CloudFront;
-- deploys the matching ECR image to EKS;
-- waits for rollout;
-- smoke-tests `https://dev.<domain>/api/config`;
-- writes `promotions/dev.json` only after success.
+- verifies the release manifest, frontend artifact and ECR image;
+- copies the static build into the dev frontend bucket and invalidates CloudFront;
+- deploys the matching ECR image to EKS and waits for rollout;
+- smoke-tests the backend inside the cluster (`kubectl port-forward`; the ALB only accepts CloudFront), and the public site for prod. Dev is WAF-restricted, so for dev it checks the published files and that CloudFront is `Deployed`;
+- writes `releases/<sha>/promotions/dev.json` in the artifact bucket only after all of that succeeds.
 
 ## 7. Promote to production
 
@@ -114,12 +112,26 @@ confirm_prod=PROD
 Then run **Deploy Axoview release** from `main` with the exact SHA that passed dev:
 
 ```text
-target=prod
+environment=prod
 release_sha=<same SHA>
-confirm_prod=PROD
 ```
 
-The prod workflow refuses a release without the successful dev marker.
+The CD gate refuses a prod release without `releases/<sha>/promotions/dev.json`, and
+the job waits on the GitHub `prod` environment's protection rules (add required
+reviewers there).
+
+### Which Terraform config each run loads
+
+| Run | Branch | Stack | tfvars from `TF_CONFIG_S3_URI` |
+|---|---|---|---|
+| Apply infrastructure, target `global` | `main` | `global/dns` | `global.tfvars` |
+| Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` |
+| Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` |
+| Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars` |
+| Destroy prod infrastructure | `main` | `envs/prod` | `prod.tfvars` |
+| Deploy Axoview release / Deploy website | `dev` or `main` | none | none (SSM contract only) |
+
+Nothing else runs Terraform against the environment stacks.
 
 ## 8. Smoke checks
 
