@@ -266,7 +266,7 @@ jobs:
             -backend-config="key=$STATE_KEY" \
             -backend-config="region=$CFG_REGION" \
             -backend-config="use_lockfile=true"
-          terraform plan -input=false -out=tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
           if ! terraform apply -input=false -auto-approve tfplan; then
             echo "::error::Bootstrap apply failed. Its state is saved in s3://$CFG_BUCKET/$STATE_KEY, so re-running resumes where it stopped."
             echo "::error::Check that the EC2 role still has the bootstrap policy attached."
@@ -396,7 +396,8 @@ jobs:
 
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: terraform plan -out=tfplan
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -out=tfplan
 
       - name: Terraform apply
         working-directory: ${{ steps.stack.outputs.dir }}

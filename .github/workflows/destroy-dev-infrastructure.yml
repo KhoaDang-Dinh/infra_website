@@ -260,7 +260,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          terraform plan -destroy -out=destroy.tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh" -destroy -out=destroy.tfplan
           terraform show -json destroy.tfplan > destroy-plan.json
 
           CREATES_OR_UPDATES="$(jq '[
