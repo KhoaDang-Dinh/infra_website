@@ -37,3 +37,21 @@ variable "config_s3_uri" {
     error_message = "config_s3_uri must look like s3://bucket or s3://bucket/prefix."
   }
 }
+
+variable "github_owner_id" {
+  description = "Numeric GitHub account ID of the repository owner. GitHub may put it in the OIDC sub claim (repo:owner@<id>/name@<id>:...)."
+  type        = string
+  default     = "43160084"
+}
+
+variable "github_repository_id" {
+  description = "Numeric GitHub ID of github_repository (infra_website)."
+  type        = string
+  default     = "1405449819"
+}
+
+variable "github_application_repository_id" {
+  description = "Numeric GitHub ID of github_application_repository (axoview)."
+  type        = string
+  default     = "1405373020"
+}

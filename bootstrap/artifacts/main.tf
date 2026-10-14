@@ -5,6 +5,18 @@ locals {
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
 
+  # GitHub issues the OIDC sub claim either as repo:owner/name:<context> or,
+  # with immutable IDs, as repo:owner@<owner id>/name@<repo id>:<context>.
+  # Trust both forms so the roles keep working whichever one GitHub sends.
+  infra_subject_prefixes = distinct([
+    "repo:${var.github_repository}",
+    "repo:${split("/", var.github_repository)[0]}@${var.github_owner_id}/${split("/", var.github_repository)[1]}@${var.github_repository_id}",
+  ])
+  app_subject_prefixes = distinct([
+    "repo:${var.github_application_repository}",
+    "repo:${split("/", var.github_application_repository)[0]}@${var.github_owner_id}/${split("/", var.github_application_repository)[1]}@${var.github_application_repository_id}",
+  ])
+
   # "bucket/prefix" of the operator config bucket, or null when unset.
   config_s3_path          = var.config_s3_uri == null ? null : trimsuffix(trimprefix(var.config_s3_uri, "s3://"), "/")
   config_bucket           = local.config_s3_path == null ? null : split("/", local.config_s3_path)[0]
@@ -169,10 +181,9 @@ data "aws_iam_policy_document" "github_artifact_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${var.github_repository}:ref:refs/heads/dev",
-        "repo:${var.github_repository}:ref:refs/heads/main",
-      ]
+      values = flatten([
+        for p in local.infra_subject_prefixes : ["${p}:ref:refs/heads/dev", "${p}:ref:refs/heads/main"]
+      ])
     }
   }
 }
@@ -267,7 +278,7 @@ data "aws_iam_policy_document" "github_dev_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/dev"]
+      values   = [for p in local.infra_subject_prefixes : "${p}:ref:refs/heads/dev"]
     }
   }
 }
@@ -291,7 +302,7 @@ data "aws_iam_policy_document" "github_prod_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      values   = [for p in local.infra_subject_prefixes : "${p}:ref:refs/heads/main"]
     }
   }
 }
@@ -327,12 +338,10 @@ data "aws_iam_policy_document" "github_deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = each.key == "dev" ? [
-        "repo:${var.github_repository}:environment:dev",
-        "repo:${var.github_application_repository}:environment:dev",
-        ] : [
-        "repo:${var.github_repository}:environment:prod",
-      ]
+      values = each.key == "dev" ? concat(
+        [for p in local.infra_subject_prefixes : "${p}:environment:dev"],
+        [for p in local.app_subject_prefixes : "${p}:environment:dev"],
+      ) : [for p in local.infra_subject_prefixes : "${p}:environment:prod"]
     }
   }
 }
