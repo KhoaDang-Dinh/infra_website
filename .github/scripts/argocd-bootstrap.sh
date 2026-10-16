@@ -9,7 +9,8 @@
 #      change whenever the environment is rebuilt. The API pods restart when
 #      their config changes.
 #   2. Argo CD (Helm chart pinned below, values in deploy/k8s/argocd/values.yaml)
-#      and read-only access to this repository.
+#      and read-only access to this repository. Deploy keys come from AWS
+#      Secrets Manager (<project>/gitops/*, bootstrap/artifacts), not GitHub.
 #   3. dev only: Argo CD Image Updater, with ECR login through EKS Pod Identity
 #      and a write deploy key. It watches ECR for new Axoview release images
 #      (tags dev-<sha> / master-<sha>) and commits them to deploy/k8s/overlays/dev.
@@ -24,8 +25,8 @@
 # of what it syncs.
 #
 # Needs kubectl (configured), helm, jq, aws, python3 and these variables:
-#   ENV_NAME, GIT_BRANCH, GITHUB_REPOSITORY, AWS_REGION, ARGOCD_REPO_SSH_KEY,
-#   IMAGE_UPDATER_SSH_KEY (dev), ECR_REPOSITORY, ECR_FRONTEND_REPOSITORY,
+#   ENV_NAME, GIT_BRANCH, GITHUB_REPOSITORY, AWS_REGION, ECR_REPOSITORY,
+#   ECR_FRONTEND_REPOSITORY,
 #   PUBLIC_BASE_URL, DATA_BUCKET, DYNAMODB_TABLE, COGNITO_USER_POOL_ID,
 #   COGNITO_CLIENT_ID, COGNITO_ISSUER, FRONTEND_BUCKET, CLOUDFRONT_DISTRIBUTION_ID
 set -euo pipefail
@@ -33,14 +34,14 @@ set -euo pipefail
 ARGOCD_CHART_VERSION="10.10.5"          # Argo CD v3.5.5
 IMAGE_UPDATER_CHART_VERSION="1.3.2"     # Argo CD Image Updater v1.3.1
 HELM_REPO=https://argoproj.github.io/argo-helm
+SECRET_PREFIX="${PROJECT_NAME:-axoview}/gitops"
 ARGOCD_NS=argocd
 APP_NS=axoview
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
-required=(ENV_NAME GIT_BRANCH GITHUB_REPOSITORY AWS_REGION ARGOCD_REPO_SSH_KEY ECR_REPOSITORY
+required=(ENV_NAME GIT_BRANCH GITHUB_REPOSITORY AWS_REGION ECR_REPOSITORY
           ECR_FRONTEND_REPOSITORY PUBLIC_BASE_URL DATA_BUCKET DYNAMODB_TABLE COGNITO_USER_POOL_ID
           COGNITO_CLIENT_ID COGNITO_ISSUER FRONTEND_BUCKET CLOUDFRONT_DISTRIBUTION_ID)
-[ "${ENV_NAME:-}" = dev ] && required+=(IMAGE_UPDATER_SSH_KEY)
 for name in "${required[@]}"; do
   [ -n "${!name:-}" ] || { echo "::error::argocd-bootstrap.sh: $name is not set."; exit 1; }
 done
@@ -54,6 +55,20 @@ python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user py
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+# deploy_key <secret>: an SSH private key from Secrets Manager. Fails with the
+# command to store it when it has no value yet.
+deploy_key() {
+  local id="$SECRET_PREFIX/$1" value err
+  if ! value="$(aws secretsmanager get-secret-value --secret-id "$id" --query SecretString --output text 2>"$tmp/err")" \
+     || [ -z "$value" ] || [ "$value" = None ]; then
+    err="$(cat "$tmp/err")"
+    echo "::error::No deploy key in Secrets Manager secret $id${err:+ ($err)}." >&2
+    echo "::error::Store it once: aws secretsmanager put-secret-value --secret-id $id --secret-string file://<private-key> (docs/gitops.md, One-time setup)." >&2
+    exit 1
+  fi
+  printf '%s' "$value"
+}
 
 # apply_if_changed <name> <desired-json>: applies a ConfigMap only when its data
 # differs. Returns 0 when it changed something.
@@ -139,8 +154,10 @@ apply_configmap_if_changed axoview-frontend-config "$(kubectl -n "$APP_NS" creat
     --dry-run=client -o json)" || true
 
 # --- 2. Argo CD and read access ---------------------------------------------
+ARGOCD_REPO_KEY="$(deploy_key argocd-repo-key)"
+[ "$ENV_NAME" = dev ] && IMAGE_UPDATER_KEY="$(deploy_key image-updater-key)"
 helm_ensure argocd argo-cd "$ARGOCD_CHART_VERSION" "$ROOT/deploy/k8s/argocd/values.yaml"
-repo_secret infra-website-repo "$ARGOCD_REPO_SSH_KEY" argocd.argoproj.io/secret-type=repository
+repo_secret infra-website-repo "$ARGOCD_REPO_KEY" argocd.argoproj.io/secret-type=repository
 echo "Argo CD can read $REPO_URL."
 
 # --- 3. Image Updater (dev only) ----------------------------------------------
@@ -167,7 +184,7 @@ authScripts:
 EOF
   helm_ensure argocd-image-updater argocd-image-updater "$IMAGE_UPDATER_CHART_VERSION" \
     "$ROOT/deploy/k8s/argocd/image-updater-values.yaml" "$tmp/image-updater-ecr.yaml"
-  repo_secret image-updater-git "$IMAGE_UPDATER_SSH_KEY"
+  repo_secret image-updater-git "$IMAGE_UPDATER_KEY"
 
   kubectl apply -f - <<EOF
 apiVersion: argocd-image-updater.argoproj.io/v1alpha1

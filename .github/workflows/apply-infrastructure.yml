@@ -274,21 +274,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Require the Argo CD repository keys
-        shell: bash
-        env:
-          TARGET: ${{ inputs.target }}
-          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
-          IMAGE_UPDATER_SSH_KEY: ${{ secrets.IMAGE_UPDATER_SSH_KEY }}
-        run: |
-          missing=""
-          [ -n "$ARGOCD_REPO_SSH_KEY" ] || missing="$missing ARGOCD_REPO_SSH_KEY"
-          if [ "$TARGET" = dev ] && [ -z "$IMAGE_UPDATER_SSH_KEY" ]; then missing="$missing IMAGE_UPDATER_SSH_KEY"; fi
-          if [ -n "$missing" ]; then
-            echo "::error::Missing secret(s):$missing. See docs/gitops.md, One-time setup."
-            exit 1
-          fi
-
       - name: Configure AWS credentials (deployer role)
         uses: aws-actions/configure-aws-credentials@v5
         with:
@@ -309,8 +294,8 @@ jobs:
         env:
           ENV_NAME: ${{ inputs.target }}
           GIT_BRANCH: ${{ github.ref_name }}
-          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
-          IMAGE_UPDATER_SSH_KEY: ${{ secrets.IMAGE_UPDATER_SSH_KEY }}
+        # Deploy keys come from Secrets Manager (axoview/gitops/*), read with
+        # the deployer role; no GitHub secrets.
         run: .github/scripts/argocd-bootstrap.sh
 
       - name: Show Argo CD state

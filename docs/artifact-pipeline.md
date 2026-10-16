@@ -21,22 +21,24 @@ promotion, rollback) is Git in this repository, applied by Argo CD
 
 ## Who can push
 
-`bootstrap/artifacts` creates the role `axoview-github-artifact-publisher`
-(output `github_artifact_publisher_role_arn`):
-
-- **Trust:** GitHub OIDC, repository `KhoaDang-Dinh/axoview`, refs `dev` and `master` only.
-  Forks, pull requests and other branches cannot assume it.
-- **Permissions:** ECR push to `axoview-backend` and `axoview-frontend`, nothing else.
-
-Axoview's **Push images to ECR** workflow uses it. Set two repository variables in
-the axoview repository (not secrets):
+`bootstrap/artifacts` creates the role `axoview-image-publisher` and publishes its ARN
+and both repository names in SSM:
 
 ```text
-AWS_REGION                    = <aws_region>
-AWS_IMAGE_PUBLISHER_ROLE_ARN  = <github_artifact_publisher_role_arn>
+/axoview/bootstrap/image_publisher_role_arn
+/axoview/bootstrap/ecr_repository            axoview-backend
+/axoview/bootstrap/ecr_frontend_repository   axoview-frontend
 ```
 
-No AWS keys and no GitHub tokens for this repository are stored in Axoview.
+- **Permissions:** ECR push to `axoview-backend` and `axoview-frontend`, nothing else.
+- **Trust:** principals of this AWS account. Axoview's self-hosted runner has
+  PowerUserAccess, reads the three parameters and assumes the role for each push.
+  Trusting the account adds no access (a PowerUser principal could push to ECR
+  anyway); the role keeps pushes narrow and shows them as their own sessions in
+  CloudTrail. Pin it to one runner by adding an `aws:PrincipalArn` condition.
+
+Axoview's **Push images to ECR** workflow therefore needs only the runner and the
+repository variable `AWS_REGION`. No AWS keys and no GitHub tokens are stored.
 
 ## Who can read
 

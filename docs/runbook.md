@@ -104,8 +104,8 @@ The dev stack creates:
 
 ## 5. Release Axoview to dev
 
-One-time: create the two deploy keys and the Axoview repository variables
-([gitops.md, One-time setup](gitops.md#one-time-setup)). **Apply infrastructure**
+One-time: put the two deploy keys into Secrets Manager and set `AWS_REGION` in the
+Axoview repository ([gitops.md, One-time setup](gitops.md#one-time-setup)). **Apply infrastructure**
 (step 4) has already installed Argo CD and Image Updater in the dev cluster; that is
 its last job, **argocd**.
 

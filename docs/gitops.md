@@ -50,7 +50,7 @@ version back. The HPA's replica count is the exception (ignored on purpose).
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
 | Image Updater (dev only) | chart `argocd-image-updater` 1.3.2 (v1.3.1), `deploy/k8s/argocd/image-updater-values.yaml` | same |
 | AWS access in the cluster | Pod Identity roles `axoview-<env>-image-updater` (ECR read), `axoview-<env>-frontend-publisher` (bucket + invalidation), `modules/environment/gitops.tf` | no stored AWS keys |
-| Git access | GitHub secrets `ARGOCD_REPO_SSH_KEY` (read) and `IMAGE_UPDATER_SSH_KEY` (write, dev only) | survive environment destroys |
+| Git access | Secrets Manager `axoview/gitops/argocd-repo-key` (read) and `axoview/gitops/image-updater-key` (write, dev only), read by the deployer role | no keys in GitHub; survive environment destroys |
 
 Versions are pinned in `.github/scripts/argocd-bootstrap.sh`; the next Apply
 infrastructure upgrades them.
@@ -89,19 +89,25 @@ it is not part of any overlay, and adding it to one would fail both checks.
 
 ## One-time setup
 
-1. **Two deploy keys** on infra_website (Settings -> Deploy keys), one per role:
+No GitHub secrets are involved on either side.
+
+1. **Deploy keys, stored in AWS Secrets Manager.** Bootstrap creates two empty
+   secrets, `axoview/gitops/argocd-repo-key` and `axoview/gitops/image-updater-key`
+   (output `gitops_secret_names`); only the deployer roles can read them.
    ```bash
    ssh-keygen -t ed25519 -N "" -C argocd-read -f argocd-read
    ssh-keygen -t ed25519 -N "" -C image-updater-write -f image-updater-write
+   aws secretsmanager put-secret-value --secret-id axoview/gitops/argocd-repo-key --secret-string file://argocd-read
+   aws secretsmanager put-secret-value --secret-id axoview/gitops/image-updater-key --secret-string file://image-updater-write
    ```
-   - `argocd-read.pub`, **without** write access; private key -> Actions secret
-     `ARGOCD_REPO_SSH_KEY`.
-   - `image-updater-write.pub`, **with** write access; private key -> Actions secret
-     `IMAGE_UPDATER_SSH_KEY`. It is only installed in the dev cluster and only
-     commits to `deploy/k8s/overlays/dev` on `dev`.
-   - Delete the local files.
-2. **Axoview repository variables** (not secrets): `AWS_REGION` and
-   `AWS_IMAGE_PUBLISHER_ROLE_ARN` = bootstrap output `github_artifact_publisher_role_arn`.
+   Then on infra_website, Settings -> Deploy keys: add `argocd-read.pub` **without**
+   write access and `image-updater-write.pub` **with** write access (only the dev
+   cluster gets it, and it only commits to `deploy/k8s/overlays/dev` on `dev`).
+   Delete the four local files. To rotate a key, repeat for that key and re-run
+   Apply infrastructure.
+2. **Axoview**: the repository variable `AWS_REGION`, and its self-hosted runner
+   (PowerUserAccess) online. The runner reads the push role and repository names from
+   SSM `/axoview/bootstrap/*` and assumes the role; nothing else to configure.
 3. **Promotion PRs**: allow GitHub Actions to create pull requests (Settings ->
    Actions -> General -> Workflow permissions). Without it, the workflow pushes the
    branch and prints a link to open the PR yourself.
