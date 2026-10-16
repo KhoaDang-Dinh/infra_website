@@ -1,0 +1,23 @@
+# Helm values for the argocd-image-updater chart, installed in the dev cluster
+# only by .github/scripts/argocd-bootstrap.sh (chart version pinned there).
+# The ECR registry entry and its login script depend on the account and
+# region, so the bootstrap script adds them at install time.
+#
+# AWS access: EKS Pod Identity for service account argocd/argocd-image-updater
+# (role <project>-dev-image-updater, ECR read only; modules/environment/gitops.tf).
+# No Git access: it records new images on the dev Application itself
+# (write-back method `argocd`), so it holds no deploy key.
+
+serviceAccount:
+  create: true
+  name: argocd-image-updater
+
+config:
+  log.level: info
+
+authScripts:
+  enabled: true
+
+resources:
+  requests: { cpu: 10m, memory: 64Mi }
+  limits: { memory: 256Mi }

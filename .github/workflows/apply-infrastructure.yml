@@ -27,6 +27,8 @@ concurrency:
 jobs:
   apply:
     runs-on: self-hosted
+    outputs:
+      deploy_role: ${{ steps.stack.outputs.deploy_role }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
@@ -233,6 +235,14 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
 
+      # The bundle Argo CD deploys (deploy/k8s for this target, OCI in ECR), so
+      # a new or rebuilt environment has one before the argocd job runs.
+      - name: Publish deploy bundle
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: bash .github/scripts/publish-deploy-bundle.sh "$TARGET"
+
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
       - name: Save applied Terraform config to S3
@@ -254,3 +264,51 @@ jobs:
       - name: Outputs
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform output
+
+  # GitOps: Argo CD (and, for dev, Image Updater) in the cluster this apply
+  # built or changed, plus the ConfigMaps Terraform's SSM outputs feed. From
+  # here on the cluster deploys itself from deploy/k8s/overlays/<target>.
+  # A separate job because only a job with `environment:` gets the OIDC subject
+  # the deployer role trusts (the Terraform role has no cluster access).
+  argocd:
+    needs: apply
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (deployer role)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ needs.apply.outputs.deploy_role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform deployment contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: ${{ inputs.target }}
+          component: full
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Ensure Argo CD, Image Updater, config and Application
+        shell: bash
+        env:
+          ENV_NAME: ${{ inputs.target }}
+          GIT_BRANCH: ${{ github.ref_name }}
+        # No keys: Argo CD pulls its bundle from ECR with a token minted in the
+        # cluster through Pod Identity, and Image Updater writes to Argo CD.
+        run: .github/scripts/argocd-bootstrap.sh
+
+      - name: Show Argo CD state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          kubectl -n argocd get applications.argoproj.io 2>/dev/null || true
+          kubectl -n axoview get deployment,pods 2>/dev/null || true

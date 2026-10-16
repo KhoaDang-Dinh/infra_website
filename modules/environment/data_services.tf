@@ -1,5 +1,10 @@
+# Disposable: every Argo CD sync republishes it from the frontend image. Argo CD
+# keeps running until the cluster itself is deleted, so during a destroy a sync
+# can refill the bucket after the workflow emptied it; force_destroy lets
+# Terraform delete it regardless. (The data bucket stays guarded.)
 resource "aws_s3_bucket" "frontend" {
-  bucket = "${local.name}-frontend-${data.aws_caller_identity.current.account_id}"
+  bucket        = "${local.name}-frontend-${data.aws_caller_identity.current.account_id}"
+  force_destroy = true
 }
 
 resource "aws_s3_bucket_public_access_block" "frontend" {

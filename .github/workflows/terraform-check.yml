@@ -19,8 +19,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+      # On failure the diff is also an annotation, so it shows on the PR page.
       - name: Terraform format
-        run: terraform fmt -check -diff -recursive
+        shell: bash
+        run: |
+          if ! out="$(terraform fmt -check -diff -recursive 2>&1)"; then
+            echo "$out"
+            out="${out//'%'/'%25'}"; out="${out//$'\n'/'%0A'}"
+            echo "::error title=terraform fmt -diff::$out"
+            exit 1
+          fi
 
   validate:
     runs-on: ubuntu-latest

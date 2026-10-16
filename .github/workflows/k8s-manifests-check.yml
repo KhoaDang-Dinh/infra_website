@@ -2,8 +2,8 @@ name: Kubernetes manifests check
 
 # Renders every overlay Argo CD syncs and rejects objects that would create AWS
 # resources outside Terraform (they make the destroy workflows fail) or change
-# the immutable Deployment selector. Overlays may be unpinned on a PR; the
-# deploy workflow requires the digest pin before it commits.
+# the immutable Deployment selector. Overlays may be unpinned on a PR; prod's
+# pin is checked again (--require-master) when promotion writes it.
 on:
   pull_request:
     branches:
@@ -12,6 +12,9 @@ on:
     paths:
       - "deploy/k8s/**"
       - ".github/scripts/check-k8s-manifests.sh"
+      - ".github/scripts/write-overlay.sh"
+      - ".github/scripts/promote-to-prod.sh"
+      - ".github/scripts/publish-deploy-bundle.sh"
       - ".github/workflows/k8s-manifests-check.yml"
   workflow_dispatch:
 
@@ -27,12 +30,22 @@ jobs:
       - name: Render and check overlays
         run: .github/scripts/check-k8s-manifests.sh deploy/k8s/overlays/dev deploy/k8s/overlays/prod
 
-      - name: Render a pinned overlay the way a deploy writes it
+      - name: Render pinned overlays the way Image Updater and promotion write them
         shell: bash
         run: |
           set -euo pipefail
-          .github/scripts/set-k8s-release.sh dev \
-            123456789012.dkr.ecr.us-east-1.amazonaws.com/axoview-backend \
-            "sha256:$(printf '0%.0s' {1..64})" "$(printf 'a%.0s' {1..40})"
-          .github/scripts/check-k8s-manifests.sh --require-pinned deploy/k8s/overlays/dev
-          kubectl kustomize deploy/k8s/overlays/dev
+          REG=123456789012.dkr.ecr.us-east-1.amazonaws.com
+          MASTER="master-$(printf 'a%.0s' {1..40})"
+          DEV="dev-$(printf 'b%.0s' {1..40})"
+
+          .github/scripts/write-overlay.sh prod "$REG/axoview-backend" "$MASTER" "$REG/axoview-frontend" "$MASTER"
+          .github/scripts/check-k8s-manifests.sh --require-master deploy/k8s/overlays/prod
+          kubectl kustomize deploy/k8s/overlays/prod | grep -E "image: $REG/axoview-(backend|frontend):$MASTER"
+
+          # Prod must refuse a dev build.
+          .github/scripts/write-overlay.sh prod "$REG/axoview-backend" "$DEV" "$REG/axoview-frontend" "$DEV"
+          if .github/scripts/check-k8s-manifests.sh --require-master deploy/k8s/overlays/prod; then
+            echo "::error::--require-master accepted a dev-<sha> build."
+            exit 1
+          fi
+          git checkout -- deploy/k8s/overlays/prod

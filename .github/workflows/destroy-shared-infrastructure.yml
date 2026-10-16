@@ -118,6 +118,7 @@ jobs:
             echo "state_bucket=$STATE_BUCKET"
             echo "artifact_bucket=$(value_for artifact_bucket)"
             echo "ecr_repository=$(value_for ecr_repository)"
+            echo "ecr_frontend_repository=$(value_for ecr_frontend_repository)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Require both environments to be destroyed
@@ -152,14 +153,18 @@ jobs:
         shell: bash
         env:
           ARTIFACT_BUCKET: ${{ steps.contract.outputs.artifact_bucket }}
-          ECR_REPOSITORY: ${{ steps.contract.outputs.ecr_repository }}
+          ECR_REPOSITORIES: ${{ steps.contract.outputs.ecr_repository }} ${{ steps.contract.outputs.ecr_frontend_repository }}
         run: |
           set -euo pipefail
           # shellcheck disable=SC2016  # `[]` is a JMESPath literal
           RELEASES="$(aws s3api list-objects-v2 --bucket "$ARTIFACT_BUCKET" --prefix releases/ --max-items 1 \
             --query 'length(Contents || `[]`)' --output text 2>/dev/null || echo 0)"
-          IMAGES="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --max-items 1 \
-            --query 'length(imageIds)' --output text 2>/dev/null || echo 0)"
+          IMAGES=0
+          for repo in $ECR_REPOSITORIES; do
+            n="$(aws ecr list-images --repository-name "$repo" --max-items 1 \
+              --query 'length(imageIds)' --output text 2>/dev/null || echo 0)"
+            IMAGES=$((IMAGES + ${n:-0}))
+          done
           if [ "${RELEASES:-0}" != "0" ] || [ "${IMAGES:-0}" != "0" ]; then
             echo "::error::Published releases exist (artifact objects: ${RELEASES}, ECR images: ${IMAGES})."
             echo "::error::Re-run with allow_release_artifacts_destroy=true if they may be deleted."

@@ -2,9 +2,10 @@
 #
 # Same objects and settings the kubectl-based deploy applied, so Argo CD takes
 # them over in place. Two differences:
-#   - the image is the placeholder `axoview-api`; each overlay pins it to the
-#     released ECR digest with Kustomize `images:`.
-#   - no config-revision annotation: the deploy workflow restarts the pods when
+#   - the image is the placeholder `axoview-api`, replaced with an ECR release
+#     image (Image Updater on the dev Application; the promotion PR in
+#     overlays/prod).
+#   - no config-revision annotation: argocd-bootstrap.sh restarts the pods when
 #     the runtime ConfigMap (built from SSM, not stored in Git) changes.
 # The selector label `app: axoview-api` must not change: Deployment selectors
 # are immutable, so changing it would block every sync.

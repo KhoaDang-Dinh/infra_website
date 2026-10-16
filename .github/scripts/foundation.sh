@@ -290,10 +290,10 @@ bootstrap_destroy() {
     jq -r --arg a "$1" --arg k "$2" \
       '[.. | objects | select(.address? == $a) | .values[$k]] | first // empty' <<<"$state_json"
   }
-  local artifact_bucket state_bucket ecr_repository policy_arn
+  local artifact_bucket state_bucket ecr_repositories policy_arn
   artifact_bucket="$(name_of aws_s3_bucket.artifacts bucket)"
   state_bucket="$(name_of aws_s3_bucket.terraform_state bucket)"
-  ecr_repository="$(name_of aws_ecr_repository.backend name)"
+  ecr_repositories="$(name_of aws_ecr_repository.backend name) $(name_of aws_ecr_repository.frontend name) $(name_of aws_ecr_repository.deploy name)"
   policy_arn="$(name_of aws_iam_policy.runner_discovery arn)"
 
   envs_must_be_empty "$state_bucket"
@@ -317,12 +317,12 @@ bootstrap_destroy() {
     done
   fi
 
-  # The buckets and the ECR repository are not force_destroy, so empty them
+  # The buckets and the ECR repositories are not force_destroy, so empty them
   # first. Published releases were guarded before this job started.
   purge_bucket "$state_bucket"
   purge_bucket "$artifact_bucket"
-  if [ -n "$ecr_repository" ]; then
-    local err ids
+  local ecr_repository err ids
+  for ecr_repository in $ecr_repositories; do
     if err="$(aws ecr describe-repositories --repository-names "$ecr_repository" 2>&1 >/dev/null)"; then
       while true; do
         ids="$(aws ecr list-images --repository-name "$ecr_repository" --max-items 100 --query imageIds --output json)"
@@ -334,7 +334,7 @@ bootstrap_destroy() {
       echo "::error::Cannot check ECR repository $ecr_repository: $err"
       exit 1
     fi
-  fi
+  done
 
   destroy_planned "Bootstrap" bootstrap_deletes
 

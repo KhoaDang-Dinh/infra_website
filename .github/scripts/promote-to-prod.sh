@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Copy the release dev is running into the prod overlay.
+#
+#   kubectl -n argocd get application axoview -o json > dev-app.json   (dev cluster)
+#   promote-to-prod.sh dev-app.json
+#
+# Reads the images Argo CD Image Updater pinned on the dev Application
+# (spec.source.kustomize.images) and writes the same pins to
+# deploy/k8s/overlays/prod in the current checkout (main). Refuses unless
+#   - dev's Application is Synced and Healthy and its last sync, which includes
+#     the PostSync smoke test, succeeded for the revision it is on, and
+#   - both images are one master-<sha> release (same Axoview master commit):
+#     prod only runs code that went through master and already works in dev.
+#
+# Prints the release SHA on stdout; GITHUB_OUTPUT gets sha=<sha> and
+# changed=true|false.
+set -euo pipefail
+
+APP_JSON="${1:?usage: promote-to-prod.sh <dev-application.json>}"
+ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+
+read -r state api_repo api_tag frontend_repo frontend_tag < <(python3 - "$APP_JSON" <<'PY'
+import json, sys
+app = json.load(open(sys.argv[1]))
+st = app.get("status") or {}
+sync, health = (st.get("sync") or {}), (st.get("health") or {})
+op = st.get("operationState") or {}
+ok = (sync.get("status") == "Synced" and health.get("status") == "Healthy"
+      and op.get("phase") == "Succeeded"
+      and (op.get("syncResult") or {}).get("revision") == sync.get("revision"))
+state = "ok" if ok else f"{sync.get('status','-')}/{health.get('status','-')}/{op.get('phase','-')}"
+
+# Image Updater writes entries like "axoview-api=<registry>/<repo>:<tag>".
+pins = {}
+for entry in ((app.get("spec") or {}).get("source") or {}).get("kustomize", {}).get("images") or []:
+    name, _, ref = entry.partition("=")
+    if ref:
+        pins[name] = ref
+def split(ref):
+    slash = ref.rfind("/")
+    colon = ref.rfind(":")
+    return (ref[:colon], ref[colon + 1:]) if colon > slash else (ref or "-", "-")
+print(state, *split(pins.get("axoview-api", "")), *split(pins.get("axoview-frontend", "")))
+PY
+)
+
+if [ "$state" != ok ]; then
+  echo "::error::dev is not settled (sync/health/last sync: $state). Promote only once dev is Synced, Healthy and its last sync, including the smoke test, succeeded."
+  exit 1
+fi
+if [ "$api_tag" = "-" ] || [ "$frontend_tag" = "-" ]; then
+  echo "::error::The dev Application has no image pins yet. Push images from Axoview and let Image Updater deploy them to dev first."
+  exit 1
+fi
+if [[ ! "$api_tag" =~ ^master-[0-9a-f]{40}$ ]] || [ "$api_tag" != "$frontend_tag" ]; then
+  echo "::error::dev runs api $api_tag and frontend $frontend_tag. Prod takes only a master release with both images from one commit: run Push images to ECR on Axoview master, wait for dev to pick it up, then promote."
+  exit 1
+fi
+sha="${api_tag#master-}"
+
+"$ROOT/.github/scripts/write-overlay.sh" prod "$api_repo" "$api_tag" "$frontend_repo" "$frontend_tag" >&2
+"$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/overlays/prod" >&2
+
+changed=true
+git -C "$ROOT" diff --quiet -- deploy/k8s/overlays/prod && changed=false
+{ echo "sha=$sha"; echo "changed=$changed"; } >> "${GITHUB_OUTPUT:-/dev/null}"
+[ "$changed" = true ] || echo "Prod already runs master-$sha." >&2
+echo "$sha"
