@@ -1,0 +1,53 @@
+# Runs inside the cluster after every Argo CD sync and fails the sync if the
+# API Service does not answer /healthz. Replaces the port-forward smoke test:
+# the ALB only accepts CloudFront's addresses, so a GitHub runner cannot reach
+# the API from outside.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: axoview-api-smoke-test
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: healthz
+          image: curlimages/curl:8.23.0
+          # Same checks the old port-forward test made: /healthz reports ok,
+          # and server storage stays off until the data layer is enabled.
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              get() {
+                curl --fail --silent --show-error --max-time 5 \
+                  --retry 12 --retry-delay 5 --retry-all-errors "http://axoview-api$1"
+              }
+              get /healthz | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' \
+                || { echo "/healthz did not report ok: true"; exit 1; }
+              get /api/config | grep -Eq '"serverStorage"[[:space:]]*:[[:space:]]*false' \
+                || { echo "/api/config did not report serverStorage: false"; exit 1; }
+              echo "Axoview API smoke test passed."
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

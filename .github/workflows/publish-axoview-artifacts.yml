@@ -199,6 +199,10 @@ jobs:
   deploy:
     needs: publish
     if: ${{ inputs.deploy_after_publish }}
+    # The deploy commits the release to its Kubernetes overlay for Argo CD.
+    permissions:
+      contents: write
+      id-token: write
     uses: ./.github/workflows/deploy-axoview-release.yml
     with:
       environment: ${{ needs.publish.outputs.environment }}

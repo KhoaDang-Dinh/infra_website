@@ -77,7 +77,9 @@ s3://<artifact-bucket>/releases/<git-sha>/release-manifest.json
 
 ECR tags are immutable. If the SHA already exists, the workflow reuses it rather than attempting to overwrite it.
 
-The release manifest records the frontend URI, ECR image URI, and image digest. Future dev/prod deployment workflows should consume this manifest rather than rebuilding Axoview.
+The release manifest records the frontend URI, ECR image URI, and image digest. **Deploy Axoview release** consumes it rather than rebuilding Axoview: it pins the digest in `deploy/k8s/overlays/<env>` for Argo CD ([gitops.md](gitops.md)).
+
+Publishing is started by hand: **Publish AWS release** in the Axoview repository dispatches this workflow for the commit it runs on (Axoview `dev` -> infra `dev`, `master` -> `main`).
 
 ## Current Axoview branch note
 

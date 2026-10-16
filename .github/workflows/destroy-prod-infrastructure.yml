@@ -239,6 +239,8 @@ jobs:
             echo "frontend_bucket=$(name_of module.environment.aws_s3_bucket.frontend bucket)"
             echo "data_bucket=$(name_of module.environment.aws_s3_bucket.data bucket)"
             echo "dynamodb_table=$(name_of module.environment.aws_dynamodb_table.app name)"
+            echo "eks_cluster=$(name_of module.environment.aws_eks_cluster.this name)"
+            echo "vpc_id=$(name_of module.environment.aws_vpc.this id)"
             echo "alb_arn=$(name_of module.environment.aws_lb.api arn)"
           } >> "$GITHUB_OUTPUT"
 
@@ -282,6 +284,16 @@ jobs:
             echo "::error::Back it up, then re-run with allow_data_destroy=true if deletion is intentional."
             exit 1
           fi
+
+      # Argo CD and anything else inside the cluster are not in Terraform
+      # state. If something there created a load balancer, the VPC delete at
+      # the end of the destroy would fail; stop before deleting anything.
+      - name: Check for AWS resources created from inside the cluster
+        if: ${{ steps.resources.outputs.empty != 'true' }}
+        shell: bash
+        run: |
+          bash .github/scripts/check-cluster-leftovers.sh \
+            "${{ steps.resources.outputs.eks_cluster }}" "${{ steps.resources.outputs.vpc_id }}"
 
       - name: Terraform destroy plan
         id: plan

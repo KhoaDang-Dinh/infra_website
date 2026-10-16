@@ -1,0 +1,38 @@
+name: Kubernetes manifests check
+
+# Renders every overlay Argo CD syncs and rejects objects that would create AWS
+# resources outside Terraform (they make the destroy workflows fail) or change
+# the immutable Deployment selector. Overlays may be unpinned on a PR; the
+# deploy workflow requires the digest pin before it commits.
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths:
+      - "deploy/k8s/**"
+      - ".github/scripts/check-k8s-manifests.sh"
+      - ".github/workflows/k8s-manifests-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render and check overlays
+        run: .github/scripts/check-k8s-manifests.sh deploy/k8s/overlays/dev deploy/k8s/overlays/prod
+
+      - name: Render a pinned overlay the way a deploy writes it
+        shell: bash
+        run: |
+          set -euo pipefail
+          .github/scripts/set-k8s-release.sh dev \
+            123456789012.dkr.ecr.us-east-1.amazonaws.com/axoview-backend \
+            "sha256:$(printf '0%.0s' {1..64})" "$(printf 'a%.0s' {1..40})"
+          .github/scripts/check-k8s-manifests.sh --require-pinned deploy/k8s/overlays/dev
+          kubectl kustomize deploy/k8s/overlays/dev
