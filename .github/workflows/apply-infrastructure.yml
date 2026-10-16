@@ -35,6 +35,8 @@ jobs:
       # Optional: force which existing hosted zone the foundation's global DNS adopts.
       ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
       DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+      # Dev WAF allowlist: ON (default) enforces DEV_ALLOWED_IPV4_CIDRS_JSON, OFF makes dev public.
+      ACCESS_CONTROL_MODE: ${{ vars.ACCESS_CONTROL_MODE }}
       # S3 folder for foundation state and markers, and optional global.tfvars / dev.tfvars / prod.tfvars.
       TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
 
@@ -70,7 +72,12 @@ jobs:
           # may come from the S3 tfvars file instead of GitHub variables.
           required="AWS_REGION"
           if [ -z "${TF_CONFIG_S3_URI:-}" ]; then
-            required="$required ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON"
+            required="$required ROOT_DOMAIN"
+            # The allowlist is only needed while access control is ON.
+            case "${ACCESS_CONTROL_MODE:-ON}" in
+              [Oo][Ff][Ff]) ;;
+              *) required="$required DEV_ALLOWED_IPV4_CIDRS_JSON" ;;
+            esac
           fi
           for name in $required; do
             test -n "${!name:-}" || {
@@ -193,6 +200,7 @@ jobs:
             # S3 tfvars file may provide these instead.
             if [ -n "$ROOT_DOMAIN" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN"; fi
             if [ -n "$DEV_ALLOWED_IPV4_CIDRS_JSON" ]; then echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"; fi
+            if [ -n "$ACCESS_CONTROL_MODE" ]; then echo "TF_VAR_access_control_mode=$ACCESS_CONTROL_MODE"; fi
           } >> "$GITHUB_ENV"
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"

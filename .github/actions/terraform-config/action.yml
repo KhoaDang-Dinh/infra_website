@@ -114,13 +114,28 @@ runs:
           fi
         }
         check root_domain ROOT_DOMAIN
+
+        # Dev's access control mode: the file wins over ACCESS_CONTROL_MODE,
+        # default ON. The IP allowlist is only required when it is ON.
+        MODE="${TF_VAR_access_control_mode:-ON}"
+        if [ "$TARGET" = "dev" ] && in_file access_control_mode; then
+          case "$FILE" in
+            *.json) MODE="$(jq -r '.access_control_mode' "$FILE")" ;;
+            *) MODE="$(sed -nE 's/^[[:space:]]*"?access_control_mode"?[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$FILE" | tail -1)" ;;
+          esac
+        fi
+        MODE="$(tr '[:lower:]' '[:upper:]' <<<"$MODE")"
         if [ "$TARGET" = "dev" ]; then
-          check dev_allowed_ipv4_cidrs DEV_ALLOWED_IPV4_CIDRS_JSON
+          case "$MODE" in
+            ON) check dev_allowed_ipv4_cidrs DEV_ALLOWED_IPV4_CIDRS_JSON ;;
+            OFF) echo "::warning title=Dev access control OFF::No WAF allowlist: the dev site is open to everyone." ;;
+            *) echo "::error::ACCESS_CONTROL_MODE must be ON or OFF. Got: $MODE"; exit 1 ;;
+          esac
         fi
 
         # A GitHub variable must be a JSON list; a bare CIDR fails much later
         # inside Terraform with a less obvious message.
-        if [ "$TARGET" = "dev" ] && ! in_file dev_allowed_ipv4_cidrs && [ -n "${TF_VAR_dev_allowed_ipv4_cidrs:-}" ]; then
+        if [ "$TARGET" = "dev" ] && [ "$MODE" = "ON" ] && ! in_file dev_allowed_ipv4_cidrs && [ -n "${TF_VAR_dev_allowed_ipv4_cidrs:-}" ]; then
           if ! jq -e 'type == "array" and length > 0
                       and all(.[]; type == "string" and test("^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}$"))' \
                >/dev/null 2>&1 <<<"$TF_VAR_dev_allowed_ipv4_cidrs"; then

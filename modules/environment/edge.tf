@@ -244,10 +244,18 @@ resource "aws_acm_certificate_validation" "viewer" {
   validation_record_fqdns = [for record in aws_route53_record.viewer_cert_validation : record.fqdn]
 }
 
+locals {
+  # The viewer allowlist is IPv4 only, and the WAF blocks everything it does not
+  # list, so an IPv6 viewer is always blocked even from an allowed network
+  # ("Request blocked"). Browsers prefer IPv6 when they have it, so an
+  # allowlisted distribution is served over IPv4 only (no IPv6, no AAAA record).
+  viewer_ipv6 = length(var.viewer_allowed_ipv4_cidrs) == 0
+}
+
 resource "aws_cloudfront_distribution" "this" {
   web_acl_id          = length(var.viewer_allowed_ipv4_cidrs) > 0 ? aws_wafv2_web_acl.viewer[0].arn : null
   enabled             = true
-  is_ipv6_enabled     = true
+  is_ipv6_enabled     = local.viewer_ipv6
   comment             = local.name
   default_root_object = "index.html"
   aliases             = [var.domain_name]
@@ -342,6 +350,8 @@ resource "aws_route53_record" "app_a" {
 }
 
 resource "aws_route53_record" "app_aaaa" {
+  count = local.viewer_ipv6 ? 1 : 0
+
   zone_id = var.route53_zone_id
   name    = var.domain_name
   type    = "AAAA"
@@ -351,4 +361,9 @@ resource "aws_route53_record" "app_aaaa" {
     zone_id                = aws_cloudfront_distribution.this.hosted_zone_id
     evaluate_target_health = false
   }
+}
+
+moved {
+  from = aws_route53_record.app_aaaa
+  to   = aws_route53_record.app_aaaa[0]
 }
