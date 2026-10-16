@@ -6,9 +6,9 @@ kind: Kustomization
 # SSM outputs, not from Git: their values change whenever an environment is
 # destroyed and rebuilt.
 #
-# Images are placeholders (axoview-api, axoview-frontend); each overlay pins
-# them to release images in ECR. Argo CD Image Updater does that for dev;
-# prod is pinned by the Promote dev to prod pull request.
+# Images are placeholders (axoview-api, axoview-frontend). Dev's are set on the
+# dev Application by Argo CD Image Updater; prod's are pinned in
+# overlays/prod by the Promote dev to prod pull request.
 namespace: axoview
 
 resources:

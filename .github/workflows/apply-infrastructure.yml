@@ -235,12 +235,13 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
 
-      # One-time Argo CD deploy keys: generated here (the Terraform role may put
-      # secret values) when their Secrets Manager secrets are still empty. The
-      # argocd job below checks them against GitHub.
-      - name: Ensure Argo CD deploy keys
+      # The bundle Argo CD deploys (deploy/k8s for this target, OCI in ECR), so
+      # a new or rebuilt environment has one before the argocd job runs.
+      - name: Publish deploy bundle
         shell: bash
-        run: bash .github/scripts/gitops-keys.sh ensure
+        env:
+          TARGET: ${{ inputs.target }}
+        run: bash .github/scripts/publish-deploy-bundle.sh "$TARGET"
 
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
@@ -301,8 +302,8 @@ jobs:
         env:
           ENV_NAME: ${{ inputs.target }}
           GIT_BRANCH: ${{ github.ref_name }}
-        # Deploy keys come from Secrets Manager (axoview/gitops/*), read with
-        # the deployer role; no GitHub secrets.
+        # No keys: Argo CD pulls its bundle from ECR with a token minted in the
+        # cluster through Pod Identity, and Image Updater writes to Argo CD.
         run: .github/scripts/argocd-bootstrap.sh
 
       - name: Show Argo CD state

@@ -1,77 +1,68 @@
 #!/usr/bin/env bash
-# Make an environment's cluster deploy itself from Git. Runs as the last job of
-# Apply infrastructure (dev or prod), with the deployer role's cluster access,
-# and is safe to repeat: each part changes only what differs.
+# Make an environment's cluster deploy itself. Runs as the last job of Apply
+# infrastructure (dev or prod), with the deployer role's cluster access, and is
+# safe to repeat: each part changes only what differs. No keys are involved.
 #
 #   1. axoview namespace and two ConfigMaps built from the Terraform SSM outputs
 #      the job loaded: axoview-runtime-config (API) and axoview-frontend-config
-#      (frontend publish Job). Not stored in Git: Cognito IDs and bucket names
-#      change whenever the environment is rebuilt. The API pods restart when
-#      their config changes.
-#   2. Argo CD (Helm chart pinned below, values in deploy/k8s/argocd/values.yaml)
-#      and read-only access to this repository. Deploy keys come from AWS
-#      Secrets Manager (<project>/gitops/*, bootstrap/artifacts), not GitHub.
-#   3. dev only: Argo CD Image Updater, with ECR login through EKS Pod Identity
-#      and a write deploy key. It watches ECR for new Axoview release images
-#      (tags dev-<sha> / master-<sha>) and commits them to deploy/k8s/overlays/dev.
-#      Prod never updates itself; it changes through the Promote dev to prod PR.
-#   4. The axoview Application: <branch>:deploy/k8s/overlays/<env>. Prod's is
-#      created once its overlay is pinned, so it never deploys placeholders.
+#      (frontend publish Job). Not in the deploy bundle: Cognito IDs and bucket
+#      names change whenever the environment is rebuilt. The API pods restart
+#      when their config changes.
+#   2. Argo CD (Helm chart pinned below, values in deploy/k8s/argocd/values.yaml).
+#   3. Registry access for Argo CD: a CronJob that mints a 12-hour ECR token
+#      through EKS Pod Identity (role <project>-<env>-argocd-ecr) every 6 hours
+#      and writes it into Argo CD's repository Secret. Nothing long-lived is
+#      stored; the token only reads the axoview-deploy repository.
+#   4. dev only: Argo CD Image Updater (ECR read through Pod Identity). It
+#      watches ECR for new Axoview release images (dev-<sha> / master-<sha>) and
+#      sets them on the dev Application itself (write-back method `argocd`), so
+#      it needs no Git access. Prod never updates itself.
+#   5. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
+#      path overlays/<env> (published by publish-deploy-bundle.sh). Prod's is
+#      created once overlays/prod is pinned, so it never deploys placeholders.
 #
-# Destroy safety: Argo CD, Image Updater and the Application live only inside
-# the cluster and are not in Terraform state. The Application has no
+# Destroy safety: Argo CD, Image Updater, the CronJob and the Application live
+# only inside the cluster and are not in Terraform state. The Application has no
 # resources-finalizer, so nothing waits on the Argo CD controller while the
 # cluster is deleted, and check-k8s-manifests.sh keeps AWS-creating objects out
 # of what it syncs.
 #
 # Needs kubectl (configured), helm, jq, aws, python3 and these variables:
-#   ENV_NAME, GIT_BRANCH, GITHUB_REPOSITORY, AWS_REGION, ECR_REPOSITORY,
-#   ECR_FRONTEND_REPOSITORY,
-#   PUBLIC_BASE_URL, DATA_BUCKET, DYNAMODB_TABLE, COGNITO_USER_POOL_ID,
-#   COGNITO_CLIENT_ID, COGNITO_ISSUER, FRONTEND_BUCKET, CLOUDFRONT_DISTRIBUTION_ID
+#   ENV_NAME, AWS_REGION, ECR_REPOSITORY, ECR_FRONTEND_REPOSITORY,
+#   ECR_DEPLOY_REPOSITORY, PUBLIC_BASE_URL, DATA_BUCKET, DYNAMODB_TABLE,
+#   COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_ISSUER, FRONTEND_BUCKET,
+#   CLOUDFRONT_DISTRIBUTION_ID
 set -euo pipefail
 
 ARGOCD_CHART_VERSION="10.10.5"          # Argo CD v3.5.5
 IMAGE_UPDATER_CHART_VERSION="1.3.2"     # Argo CD Image Updater v1.3.1
+AWS_CLI_IMAGE="public.ecr.aws/aws-cli/aws-cli:2.38.0"
+CURL_IMAGE="curlimages/curl:8.23.0"
 HELM_REPO=https://argoproj.github.io/argo-helm
-SECRET_PREFIX="${PROJECT_NAME:-axoview}/gitops"
 ARGOCD_NS=argocd
 APP_NS=axoview
+REPO_SECRET=axoview-deploy-repo
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
-required=(ENV_NAME GIT_BRANCH GITHUB_REPOSITORY AWS_REGION ECR_REPOSITORY
-          ECR_FRONTEND_REPOSITORY PUBLIC_BASE_URL DATA_BUCKET DYNAMODB_TABLE COGNITO_USER_POOL_ID
-          COGNITO_CLIENT_ID COGNITO_ISSUER FRONTEND_BUCKET CLOUDFRONT_DISTRIBUTION_ID)
+required=(ENV_NAME AWS_REGION ECR_REPOSITORY ECR_FRONTEND_REPOSITORY ECR_DEPLOY_REPOSITORY
+          PUBLIC_BASE_URL DATA_BUCKET DYNAMODB_TABLE COGNITO_USER_POOL_ID COGNITO_CLIENT_ID
+          COGNITO_ISSUER FRONTEND_BUCKET CLOUDFRONT_DISTRIBUTION_ID)
 for name in "${required[@]}"; do
   [ -n "${!name:-}" ] || { echo "::error::argocd-bootstrap.sh: $name is not set."; exit 1; }
 done
 case "$ENV_NAME" in dev|prod) ;; *) echo "::error::Unknown environment '$ENV_NAME'."; exit 1 ;; esac
 
-REPO_URL="git@github.com:$GITHUB_REPOSITORY.git"
-OVERLAY="deploy/k8s/overlays/$ENV_NAME"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+BUNDLE_URL="oci://$REGISTRY/$ECR_DEPLOY_REPOSITORY"
+OVERLAY="overlays/$ENV_NAME"
 python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user pyyaml
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# deploy_key <secret>: an SSH private key from Secrets Manager on stdout.
-# Returns 1 (and records why in $tmp/missing) when the secret has no value yet.
-deploy_key() {
-  local id="$SECRET_PREFIX/$1" value
-  if ! value="$(aws secretsmanager get-secret-value --secret-id "$id" \
-                  --query SecretString --output text 2>"$tmp/err")" \
-     || [ -z "$value" ] || [ "$value" = None ]; then
-    # One line: GitHub annotations end at the first newline.
-    printf '%s\t%s\n' "$id" "$(tr -s '\n' ' ' < "$tmp/err")" >> "$tmp/missing"
-    return 1
-  fi
-  printf '%s' "$value"
-}
-
-# apply_if_changed <name> <desired-json>: applies a ConfigMap only when its data
-# differs. Returns 0 when it changed something.
+# apply_configmap_if_changed <name> <desired-json>: applies a ConfigMap only when
+# its data differs. Returns 0 when it changed something.
 apply_configmap_if_changed() {
   local live
   live="$(kubectl -n "$APP_NS" get configmap "$1" -o json 2>/dev/null | jq -S '.data' || echo null)"
@@ -81,17 +72,6 @@ apply_configmap_if_changed() {
   fi
   kubectl apply -f - <<<"$2" >/dev/null
   echo "ConfigMap $1 updated from SSM."
-}
-
-# repo_secret <name> <key-material> [extra label]: an SSH credential for this repo.
-repo_secret() {
-  printf '%s\n' "$2" > "$tmp/key"
-  kubectl -n "$ARGOCD_NS" create secret generic "$1" \
-    --from-literal=type=git --from-literal=url="$REPO_URL" \
-    --from-file=sshPrivateKey="$tmp/key" --dry-run=client -o yaml \
-    | if [ -n "${3:-}" ]; then kubectl label --local -f - "$3" -o yaml; else cat; fi \
-    | kubectl apply -f - >/dev/null
-  rm -f "$tmp/key"
 }
 
 # helm_ensure <release> <chart> <version> <values-file>...: install or upgrade
@@ -153,42 +133,144 @@ apply_configmap_if_changed axoview-frontend-config "$(kubectl -n "$APP_NS" creat
     --from-literal=CLOUDFRONT_DISTRIBUTION_ID="$CLOUDFRONT_DISTRIBUTION_ID" \
     --dry-run=client -o json)" || true
 
-# --- 2. Argo CD and read access ---------------------------------------------
-# The keys must be on GitHub before Argo CD can use them; this prints the public
-# halves to add (and fails) until they are.
-"$ROOT/.github/scripts/gitops-keys.sh" verify "$ENV_NAME"
+# --- 2. Argo CD -----------------------------------------------------------------
+helm_ensure argocd argo-cd "$ARGOCD_CHART_VERSION" "$ROOT/deploy/k8s/argocd/values.yaml"
 
-# All keys this cluster needs, checked together so one run lists everything missing.
-: > "$tmp/missing"
-ARGOCD_REPO_KEY="$(deploy_key argocd-repo-key)" || true
-IMAGE_UPDATER_KEY=""
-if [ "$ENV_NAME" = dev ]; then IMAGE_UPDATER_KEY="$(deploy_key image-updater-key)" || true; fi
-if [ -s "$tmp/missing" ]; then
-  while IFS=$'\t' read -r id why; do
-    echo "::error title=Deploy key missing::Secrets Manager secret $id has no value${why:+ ($why)}. Store it once: aws secretsmanager put-secret-value --secret-id $id --secret-string file://<private-key>"
-  done < "$tmp/missing"
-  {
-    echo "## Argo CD needs its deploy keys"
-    echo
-    echo "Infrastructure was applied; only the GitOps step is waiting. One time (docs/gitops.md, One-time setup):"
-    echo
-    echo '```bash'
-    while IFS=$'\t' read -r id _; do
-      key="${id##*/}"
-      echo "ssh-keygen -t ed25519 -N \"\" -C $key -f $key"
-      echo "aws secretsmanager put-secret-value --secret-id $id --secret-string file://$key"
-    done < "$tmp/missing"
-    echo '```'
-    echo
-    echo "Add each \`.pub\` as a deploy key on $GITHUB_REPOSITORY (argocd-repo-key read-only, image-updater-key with write access), delete the local files, then re-run this job."
-  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+# --- 3. Registry access: ECR token minted in the cluster ------------------------
+# Repository Secret for the bundle. Created once with an empty password; the
+# CronJob below fills it. Re-runs leave the current token alone.
+if ! kubectl -n "$ARGOCD_NS" get secret "$REPO_SECRET" >/dev/null 2>&1; then
+  kubectl -n "$ARGOCD_NS" create secret generic "$REPO_SECRET" \
+    --from-literal=type=oci --from-literal=url="$BUNDLE_URL" \
+    --from-literal=username=AWS --from-literal=password= \
+    --dry-run=client -o yaml \
+    | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml \
+    | kubectl apply -f - >/dev/null
+else
+  kubectl -n "$ARGOCD_NS" patch secret "$REPO_SECRET" --type merge \
+    -p "{\"stringData\":{\"type\":\"oci\",\"url\":\"$BUNDLE_URL\",\"username\":\"AWS\"}}" >/dev/null
+fi
+
+kubectl apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argocd-ecr-token
+  namespace: $ARGOCD_NS
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argocd-ecr-token
+  namespace: $ARGOCD_NS
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["$REPO_SECRET"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argocd-ecr-token
+  namespace: $ARGOCD_NS
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argocd-ecr-token
+subjects:
+  - kind: ServiceAccount
+    name: argocd-ecr-token
+    namespace: $ARGOCD_NS
+---
+# ECR tokens last 12 hours; refreshed every 6. The aws-cli container mints the
+# token (Pod Identity, read-only on $ECR_DEPLOY_REPOSITORY) and writes a patch;
+# the curl container applies it with the service account's narrow RBAC.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: argocd-ecr-token
+  namespace: $ARGOCD_NS
+spec:
+  schedule: "17 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          serviceAccountName: argocd-ecr-token
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: mint
+              image: $AWS_CLI_IMAGE
+              command: ["/bin/bash", "-ec"]
+              args:
+                - |
+                  token="\$(aws ecr get-login-password --region $AWS_REGION)"
+                  printf '{"stringData":{"password":"%s"}}' "\$token" > /work/patch.json
+              env:
+                - name: HOME
+                  value: /tmp
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: tmp, mountPath: /tmp }
+              resources:
+                requests: { cpu: 20m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+          containers:
+            - name: store
+              image: $CURL_IMAGE
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  sa=/var/run/secrets/kubernetes.io/serviceaccount
+                  curl --fail --silent --show-error --cacert "\$sa/ca.crt" \\
+                    -H "Authorization: Bearer \$(cat "\$sa/token")" \\
+                    -H "Content-Type: application/merge-patch+json" \\
+                    -X PATCH --data @/work/patch.json \\
+                    "https://kubernetes.default.svc/api/v1/namespaces/$ARGOCD_NS/secrets/$REPO_SECRET" >/dev/null
+                  echo "ECR token for Argo CD refreshed."
+              volumeMounts:
+                - { name: work, mountPath: /work, readOnly: true }
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits: { memory: 64Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+          volumes:
+            - { name: work, emptyDir: { medium: Memory } }
+            - { name: tmp, emptyDir: {} }
+EOF
+
+# Fill the token now rather than waiting for the schedule.
+job="argocd-ecr-token-$(date +%s)"
+kubectl -n "$ARGOCD_NS" create job "$job" --from=cronjob/argocd-ecr-token >/dev/null
+if ! kubectl -n "$ARGOCD_NS" wait --for=condition=complete "job/$job" --timeout=180s >/dev/null; then
+  echo "::error::Could not mint the ECR token for Argo CD (job $job)."
+  kubectl -n "$ARGOCD_NS" logs "job/$job" --all-containers --tail=30 || true
+  echo "::error::Check the Pod Identity association argocd/argocd-ecr-token (role axoview-${ENV_NAME}-argocd-ecr in modules/environment/gitops.tf)."
   exit 1
 fi
-helm_ensure argocd argo-cd "$ARGOCD_CHART_VERSION" "$ROOT/deploy/k8s/argocd/values.yaml"
-repo_secret infra-website-repo "$ARGOCD_REPO_KEY" argocd.argoproj.io/secret-type=repository
-echo "Argo CD can read $REPO_URL."
+kubectl -n "$ARGOCD_NS" delete job "$job" --wait=false >/dev/null
+echo "Argo CD can pull $BUNDLE_URL (token refreshed every 6 hours)."
 
-# --- 3. Image Updater (dev only) ----------------------------------------------
+# --- 4. Image Updater (dev only) ----------------------------------------------
 if [ "$ENV_NAME" = dev ]; then
   # Registry entry and ECR login script: the CLI in the Image Updater image gets
   # credentials from Pod Identity; ECR tokens last 12h, refreshed every 10h.
@@ -212,7 +294,6 @@ authScripts:
 EOF
   helm_ensure argocd-image-updater argocd-image-updater "$IMAGE_UPDATER_CHART_VERSION" \
     "$ROOT/deploy/k8s/argocd/image-updater-values.yaml" "$tmp/image-updater-ecr.yaml"
-  repo_secret image-updater-git "$IMAGE_UPDATER_KEY"
 
   kubectl apply -f - <<EOF
 apiVersion: argocd-image-updater.argoproj.io/v1alpha1
@@ -221,17 +302,17 @@ metadata:
   name: axoview
   namespace: $ARGOCD_NS
 spec:
+  # Pins go on the Application itself (spec.source.kustomize.images), not Git:
+  # no Git credentials needed. After a rebuild the Application starts without
+  # them and Image Updater re-pins the newest release on its next pass.
   writeBackConfig:
-    method: "git:secret:$ARGOCD_NS/image-updater-git"
-    gitConfig:
-      branch: $GIT_BRANCH
-      writeBackTarget: "kustomization:/$OVERLAY"
+    method: argocd
   applicationRefs:
     - namePattern: axoview
       commonUpdateSettings:
         # Newest release image of either release branch. Tags are immutable in
         # ECR, and master-<sha> images reach dev first, which is what lets the
-        # Promote dev to prod workflow copy a pin dev has already run.
+        # Promote dev to prod workflow copy a release dev has already run.
         updateStrategy: newest-build
         allowTags: "regexp:^(dev|master)-[0-9a-f]{40}$"
         forceUpdate: true
@@ -247,15 +328,17 @@ spec:
             kustomize:
               name: axoview-frontend
 EOF
-  echo "Image Updater commits new $REGISTRY release images to $GIT_BRANCH:$OVERLAY."
+  echo "Image Updater sets new $REGISTRY release images on the dev Application."
 fi
 
-# --- 4. Application -----------------------------------------------------------
-if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/$OVERLAY" >/dev/null 2>&1; then
-  echo "::notice::$OVERLAY is not pinned to a master release yet; the prod Application is created by the first Apply after a Promote dev to prod PR is merged."
+# --- 5. Application -----------------------------------------------------------
+if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/$OVERLAY" >/dev/null 2>&1; then
+  echo "::notice::deploy/k8s/$OVERLAY is not pinned to a master release yet; the prod Application is created by the first Apply after a Promote dev to prod PR is merged."
   exit 0
 fi
 
+# Never put spec.source.kustomize here: in dev, Image Updater owns it, and this
+# apply leaves fields it did not set alone.
 kubectl apply -f - <<EOF
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -267,14 +350,14 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: $REPO_URL
-    targetRevision: $GIT_BRANCH
+    repoURL: $BUNDLE_URL
+    targetRevision: $ENV_NAME
     path: $OVERLAY
   destination:
     server: https://kubernetes.default.svc
     namespace: $APP_NS
   # The HPA owns the replica count; without this, self-heal would keep
-  # resetting it to the 2 in Git.
+  # resetting it to the 2 in the manifests.
   ignoreDifferences:
     - group: apps
       kind: Deployment
@@ -300,4 +383,4 @@ if [ "$RUNTIME_CHANGED" = true ] && kubectl -n "$APP_NS" get deployment axoview-
   kubectl -n "$APP_NS" rollout restart deployment/axoview-api
 fi
 kubectl -n "$ARGOCD_NS" annotate application axoview argocd.argoproj.io/refresh=normal --overwrite >/dev/null
-echo "Argo CD Application axoview tracks $GIT_BRANCH:$OVERLAY."
+echo "Argo CD Application axoview follows $BUNDLE_URL:$ENV_NAME ($OVERLAY)."

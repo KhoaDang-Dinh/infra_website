@@ -53,8 +53,9 @@ Dev and prod have separate VPCs, EKS clusters, frontend buckets, data buckets, D
 ```text
 Axoview (dev|master @ sha) --"Push images to ECR"--> ECR axoview-backend:<branch>-<sha>
                                                      ECR axoview-frontend:<branch>-<sha>
-ECR --Argo CD Image Updater--> deploy/k8s/overlays/dev (commit on dev) --Argo CD--> dev cluster
-dev overlay (master-<sha>) --"Promote dev to prod" PR--> deploy/k8s/overlays/prod (main) --Argo CD--> prod
+ECR --Argo CD Image Updater--> dev Application --Argo CD--> dev cluster
+dev (master-<sha>, healthy) --"Promote dev to prod" PR--> deploy/k8s/overlays/prod (main)
+deploy/k8s --"Publish deploy bundle"--> ECR axoview-deploy:<env> --Argo CD--> cluster
 ```
 
 A release is built once, by hand, in the Axoview repository (**Push images to ECR**); the registry is the only contract between the two repositories. Dev picks new images up by itself; prod only gets a `master-<sha>` release dev is already running, through a pull request you merge. Each sync smoke-tests the API in the cluster before publishing the frontend ([docs/gitops.md](docs/gitops.md)).

@@ -3,10 +3,9 @@
 #
 #   write-overlay.sh <dev|prod> <api-repository> <api-tag> <frontend-repository> <frontend-tag>
 #
-# Writes deploy/k8s/overlays/<env>/kustomization.yaml in the same shape Argo CD
-# Image Updater writes for dev (images: newName + newTag). Tags are immutable
-# in ECR, so a tag pins exactly one image. Used by the Promote dev to prod
-# workflow and the manifests check.
+# Writes deploy/k8s/overlays/<env>/kustomization.yaml with an images block
+# (newName + newTag). Tags are immutable in ECR, so a tag pins exactly one
+# image. Used by the Promote dev to prod workflow (prod) and the manifests check.
 set -euo pipefail
 
 usage="usage: write-overlay.sh <dev|prod> <api-repository> <api-tag> <frontend-repository> <frontend-tag>"
@@ -25,9 +24,9 @@ done
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 cat > "$ROOT/deploy/k8s/overlays/$ENV_NAME/kustomization.yaml" <<YAML
-# Release pin for $ENV_NAME, synced by Argo CD in the $ENV_NAME cluster.
-# dev: written by Argo CD Image Updater when Axoview pushes new images to ECR.
-# prod: written by the Promote dev to prod workflow (a pull request to main).
+# Release pin for $ENV_NAME, published as axoview-deploy:$ENV_NAME and synced by
+# Argo CD in the $ENV_NAME cluster. Written by the Promote dev to prod workflow
+# (a pull request to main); revert that PR to roll back.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
