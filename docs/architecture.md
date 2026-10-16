@@ -79,21 +79,20 @@ The EKS `amazon-cloudwatch-observability` add-on is installed using Pod Identity
 Axoview source
     |
     v
-Publish artifacts
+Push images to ECR (manual, axoview)
     |
-    +---- frontend ----> immutable S3 release
-    |
-    +---- backend -----> immutable ECR SHA tag
-    |
-    v
-Deploy DEV
+    +---- axoview-backend:<branch>-<sha>   (immutable)
+    +---- axoview-frontend:<branch>-<sha>  (immutable)
     |
     v
-public smoke test
+Argo CD Image Updater (dev cluster) commits the tags to overlays/dev
     |
     v
-write promotions/dev.json
+Argo CD dev sync -> API rollout -> in-cluster smoke test -> frontend to S3 + CloudFront
     |
     v
-Deploy PROD (same SHA only)
+Promote dev to prod PR (master-<sha> only) -> merge
+    |
+    v
+Argo CD prod sync (same images, same order)
 ```

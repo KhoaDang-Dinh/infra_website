@@ -51,14 +51,13 @@ Dev and prod have separate VPCs, EKS clusters, frontend buckets, data buckets, D
 ## Immutable release model
 
 ```text
-Axoview Git SHA
-   |
-   +-> S3: releases/<sha>/frontend/
-   +-> ECR: axoview-backend:<sha>
-   +-> release-manifest.json
+Axoview (dev|master @ sha) --"Push images to ECR"--> ECR axoview-backend:<branch>-<sha>
+                                                     ECR axoview-frontend:<branch>-<sha>
+ECR --Argo CD Image Updater--> deploy/k8s/overlays/dev (commit on dev) --Argo CD--> dev cluster
+dev overlay (master-<sha>) --"Promote dev to prod" PR--> deploy/k8s/overlays/prod (main) --Argo CD--> prod
 ```
 
-A release is built once (started by hand from the Axoview repo, **Publish AWS release**). Dev deploys that exact SHA through Argo CD: the deploy commits the image digest to `deploy/k8s/overlays/dev` and Argo CD in the dev cluster syncs it ([docs/gitops.md](docs/gitops.md)). Only after the dev smoke test succeeds is a dev promotion marker written. Production refuses to deploy a SHA without that marker.
+A release is built once, by hand, in the Axoview repository (**Push images to ECR**); the registry is the only contract between the two repositories. Dev picks new images up by itself; prod only gets a `master-<sha>` release dev is already running, through a pull request you merge. Each sync smoke-tests the API in the cluster before publishing the frontend ([docs/gitops.md](docs/gitops.md)).
 
 ## Repository layout
 

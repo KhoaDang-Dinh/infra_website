@@ -18,8 +18,18 @@ output "ecr_repository_url" {
   value       = aws_ecr_repository.backend.repository_url
 }
 
-output "github_artifact_publisher_role_arn" {
-  description = "IAM role assumed by the artifact publishing workflow."
+output "ecr_frontend_repository_url" {
+  description = "ECR repository URL for Axoview frontend images."
+  value       = aws_ecr_repository.frontend.repository_url
+}
+
+output "gitops_secret_names" {
+  description = "Secrets Manager secrets to put the Argo CD deploy keys into (docs/gitops.md)."
+  value       = { for k, v in aws_secretsmanager_secret.gitops : k => v.name }
+}
+
+output "image_publisher_role_arn" {
+  description = "IAM role the axoview runner assumes to push release images (also in SSM /axoview/bootstrap/image_publisher_role_arn)."
   value       = aws_iam_role.artifact_publisher.arn
 }
 

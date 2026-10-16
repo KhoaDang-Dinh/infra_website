@@ -102,50 +102,47 @@ The dev stack creates:
 - Pod Identity roles;
 - CloudWatch observability.
 
-## 5. Publish Axoview
+## 5. Release Axoview to dev
 
-One-time: set up the Argo CD deploy key and the Axoview dispatch token
-([gitops.md, One-time setup](gitops.md#one-time-setup)).
+One-time: put the two deploy keys into Secrets Manager and set `AWS_REGION` in the
+Axoview repository ([gitops.md, One-time setup](gitops.md#one-time-setup)). **Apply infrastructure**
+(step 4) has already installed Argo CD and Image Updater in the dev cluster; that is
+its last job, **argocd**.
 
-Normally, run **Publish AWS release** in the Axoview repository from its `dev` branch
-(tick `deploy` to also do step 6). It waits for that commit's CI Gate and Docker Gate,
-then starts the infra workflow below for exactly that SHA and follows it.
+In the Axoview repository, run **Push images to ECR** from `dev` (or `master`). It
+waits for the commit's CI Gate and Docker Gate, then pushes
+`axoview-backend:<branch>-<sha>` and `axoview-frontend:<branch>-<sha>`.
 
-You can also run **Publish Axoview artifacts** directly from the infra `dev` branch.
+Nothing else to run. Within a few minutes Argo CD Image Updater commits the new tags
+to `deploy/k8s/overlays/dev` on `dev`, and Argo CD:
 
-Until `Dockerfile.backend` is merged into Axoview `dev`, select the Axoview branch that contains that Dockerfile. After merge, publish Axoview `dev`.
+- rolls out the API and waits for it to be healthy;
+- runs the in-cluster smoke test (`/healthz`, `/api/config`; the ALB only accepts
+  CloudFront, so this cannot run from outside);
+- only then publishes the frontend to the dev bucket and invalidates CloudFront.
 
-Record the full 40-character Axoview Git SHA from the workflow summary.
+Watch it with `kubectl -n argocd get application axoview` or the Argo CD UI
+([gitops.md](gitops.md#operating-argo-cd)).
 
-## 6. Deploy dev
+## 6. Promote to production
 
-Run **Deploy Axoview release** from infra `dev`:
+Prod runs only master releases that dev has already run.
 
-```text
-environment=dev
-release_sha=<full Axoview SHA>
-```
+1. Merge Axoview to `master` and run **Push images to ECR** from `master`; dev picks
+   the `master-<sha>` images up like any other release.
+2. When dev is good, run **Promote dev to prod** from infra `main`. It opens a pull
+   request pinning `deploy/k8s/overlays/prod` to exactly what dev runs, and refuses
+   anything but one `master-<sha>` release.
+3. Merging that PR is the production approval. Argo CD in the prod cluster syncs it
+   (API, smoke test, then frontend). Roll back by reverting the PR.
 
-The workflow reads the dev deployment contract from SSM (it runs no Terraform, so
-it needs no tfvars) and:
+The first time, prod has no Application yet: after merging the first promotion PR,
+run **Apply infrastructure** from `main` (`target=prod`, `confirm_prod=PROD`) once;
+its **argocd** job creates it.
 
-- verifies the release manifest, frontend artifact and ECR image;
-- pins `deploy/k8s/overlays/dev` to the image digest and commits it to `dev`;
-- installs or updates Argo CD, the runtime ConfigMap (from SSM) and the Application
-  in the dev cluster, then waits until Argo CD has synced that commit, the API
-  rollout is healthy and its in-cluster smoke test (a PostSync hook calling
-  `/healthz` and `/api/config`; the ALB only accepts CloudFront) has passed;
-- only then copies the static build into the dev frontend bucket and invalidates
-  CloudFront, and smoke-tests the public site for prod. Dev is WAF-restricted, so
-  for dev it checks the published files and that CloudFront is `Deployed`;
-- writes `releases/<sha>/promotions/dev.json` in the artifact bucket only after all of that succeeds.
+## 7. Infrastructure changes to production
 
-See [gitops.md](gitops.md) for how Argo CD is set up, rollbacks, and why it cannot
-block the destroy workflows.
-
-## 7. Promote to production
-
-After dev is accepted, merge the same infrastructure into `main`. Promote the whole
+Merge the same infrastructure into `main` after dev has run it. Promote the whole
 of `dev`, not single files: the `main` workflows, the bootstrap code and the trust
 policies must match what dev ran, or prod runs repeat problems dev already fixed.
 
@@ -160,16 +157,8 @@ target=prod
 confirm_prod=PROD
 ```
 
-Then run **Deploy Axoview release** from `main` with the exact SHA that passed dev:
-
-```text
-environment=prod
-release_sha=<same SHA>
-```
-
-The CD gate refuses a prod release without `releases/<sha>/promotions/dev.json`, and
-the job waits on the GitHub `prod` environment's protection rules (add required
-reviewers there).
+Its **argocd** job waits on the GitHub `prod` environment's protection rules (add
+required reviewers there).
 
 ### Which Terraform config each run loads
 
@@ -180,7 +169,7 @@ reviewers there).
 | Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` if present, else GitHub variables; saves `applied/prod.tfvars.json` |
 | Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables |
 | Destroy prod infrastructure | `main` | `envs/prod` | `prod.tfvars`, else `applied/prod.tfvars.json`, else GitHub variables |
-| Deploy Axoview release / Deploy website | `dev` or `main` | none | none (SSM contract only) |
+| Apply infrastructure, job **argocd** / Promote dev to prod | `dev` or `main` | none | none (SSM contract only) |
 
 Nothing else runs Terraform against the environment stacks.
 
