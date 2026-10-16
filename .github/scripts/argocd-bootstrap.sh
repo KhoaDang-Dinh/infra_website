@@ -56,16 +56,16 @@ python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user py
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# deploy_key <secret>: an SSH private key from Secrets Manager. Fails with the
-# command to store it when it has no value yet.
+# deploy_key <secret>: an SSH private key from Secrets Manager on stdout.
+# Returns 1 (and records why in $tmp/missing) when the secret has no value yet.
 deploy_key() {
-  local id="$SECRET_PREFIX/$1" value err
-  if ! value="$(aws secretsmanager get-secret-value --secret-id "$id" --query SecretString --output text 2>"$tmp/err")" \
+  local id="$SECRET_PREFIX/$1" value
+  if ! value="$(aws secretsmanager get-secret-value --secret-id "$id" \
+                  --query SecretString --output text 2>"$tmp/err")" \
      || [ -z "$value" ] || [ "$value" = None ]; then
-    err="$(cat "$tmp/err")"
-    echo "::error::No deploy key in Secrets Manager secret $id${err:+ ($err)}." >&2
-    echo "::error::Store it once: aws secretsmanager put-secret-value --secret-id $id --secret-string file://<private-key> (docs/gitops.md, One-time setup)." >&2
-    exit 1
+    # One line: GitHub annotations end at the first newline.
+    printf '%s\t%s\n' "$id" "$(tr -s '\n' ' ' < "$tmp/err")" >> "$tmp/missing"
+    return 1
   fi
   printf '%s' "$value"
 }
@@ -154,8 +154,32 @@ apply_configmap_if_changed axoview-frontend-config "$(kubectl -n "$APP_NS" creat
     --dry-run=client -o json)" || true
 
 # --- 2. Argo CD and read access ---------------------------------------------
-ARGOCD_REPO_KEY="$(deploy_key argocd-repo-key)"
-[ "$ENV_NAME" = dev ] && IMAGE_UPDATER_KEY="$(deploy_key image-updater-key)"
+# All keys this cluster needs, checked together so one run lists everything missing.
+: > "$tmp/missing"
+ARGOCD_REPO_KEY="$(deploy_key argocd-repo-key)" || true
+IMAGE_UPDATER_KEY=""
+if [ "$ENV_NAME" = dev ]; then IMAGE_UPDATER_KEY="$(deploy_key image-updater-key)" || true; fi
+if [ -s "$tmp/missing" ]; then
+  while IFS=$'\t' read -r id why; do
+    echo "::error title=Deploy key missing::Secrets Manager secret $id has no value${why:+ ($why)}. Store it once: aws secretsmanager put-secret-value --secret-id $id --secret-string file://<private-key>"
+  done < "$tmp/missing"
+  {
+    echo "## Argo CD needs its deploy keys"
+    echo
+    echo "Infrastructure was applied; only the GitOps step is waiting. One time (docs/gitops.md, One-time setup):"
+    echo
+    echo '```bash'
+    while IFS=$'\t' read -r id _; do
+      key="${id##*/}"
+      echo "ssh-keygen -t ed25519 -N \"\" -C $key -f $key"
+      echo "aws secretsmanager put-secret-value --secret-id $id --secret-string file://$key"
+    done < "$tmp/missing"
+    echo '```'
+    echo
+    echo "Add each \`.pub\` as a deploy key on $GITHUB_REPOSITORY (argocd-repo-key read-only, image-updater-key with write access), delete the local files, then re-run this job."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit 1
+fi
 helm_ensure argocd argo-cd "$ARGOCD_CHART_VERSION" "$ROOT/deploy/k8s/argocd/values.yaml"
 repo_secret infra-website-repo "$ARGOCD_REPO_KEY" argocd.argoproj.io/secret-type=repository
 echo "Argo CD can read $REPO_URL."

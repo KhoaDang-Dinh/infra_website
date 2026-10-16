@@ -70,7 +70,7 @@ run Apply infrastructure for prod once.
 
 ## Destroy safety
 
-Argo CD can block `terraform destroy` in two ways; both are designed out:
+Argo CD can block `terraform destroy` in three ways; all are designed out:
 
 1. **Finalizers.** Argo CD, Image Updater and the Application are not in Terraform
    state (no Helm or Kubernetes provider), and the Application has no
@@ -83,7 +83,17 @@ Argo CD can block `terraform destroy` in two ways; both are designed out:
    - The destroy workflows run `check-cluster-leftovers.sh` before planning and stop
      if such load balancers or security groups exist (EBS volumes only warn).
 
-The Pod Identity associations are Terraform resources and go with the cluster.
+3. **Writes into Terraform's resources while the destroy runs.** Argo CD keeps
+   running until the cluster is deleted, about ten minutes into the destroy, and any
+   sync re-runs the frontend Job, refilling the frontend bucket after the workflow
+   emptied it. That bucket is disposable, so it has `force_destroy = true`; the data
+   bucket is still guarded.
+
+The Pod Identity roles are named `axoview-<env>-*`, so the destroy workflows' role
+step deletes them with the others; their associations are Terraform resources and
+go with the cluster. **Destroy shared infrastructure** deletes the two deploy-key
+secrets at once (no recovery window, so a rebuild can reuse the names): after
+rebuilding the foundation, put the keys again (One-time setup, step 1).
 `deploy/k8s/ingress.yaml.tpl` is an old, unused AWS Load Balancer Controller Ingress;
 it is not part of any overlay, and adding it to one would fail both checks.
 
