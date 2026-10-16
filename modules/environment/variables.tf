@@ -104,8 +104,8 @@ variable "viewer_access_control" {
     attached but allows everyone. ON and OFF switch the WAF's default action
     only, so changing between them never deletes or recreates it.
   EOT
-  type    = string
-  default = "NONE"
+  type        = string
+  default     = "NONE"
 
   validation {
     condition     = contains(["NONE", "ON", "OFF"], var.viewer_access_control)
