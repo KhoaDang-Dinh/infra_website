@@ -1,3 +1,10 @@
+locals {
+  # access_control_mode ON (default): the CloudFront WAF lets in only
+  # dev_allowed_ipv4_cidrs and blocks everyone else. OFF: no WAF, dev is public
+  # (IPv6 back on too). Set by the GitHub variable ACCESS_CONTROL_MODE or dev.tfvars.
+  access_control_on = upper(var.access_control_mode) == "ON"
+}
+
 # Published by global/dns (Apply infrastructure, target=global). Looked up
 # by ID, not by name, so duplicate zones for the domain cannot match twice.
 data "aws_ssm_parameter" "route53_zone_id" {
@@ -47,5 +54,5 @@ module "environment" {
   kubernetes_version   = var.kubernetes_version
 
   nat_gateway_enabled       = true
-  viewer_allowed_ipv4_cidrs = var.dev_allowed_ipv4_cidrs
+  viewer_allowed_ipv4_cidrs = local.access_control_on ? var.dev_allowed_ipv4_cidrs : []
 }
