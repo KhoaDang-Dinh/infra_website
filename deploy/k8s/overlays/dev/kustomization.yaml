@@ -1,0 +1,8 @@
+# Not pinned to a release yet. The first run of the Deploy Axoview release
+# workflow for dev rewrites this file (.github/scripts/set-k8s-release.sh),
+# commits it, and only then creates the Argo CD Application that syncs it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base

@@ -58,7 +58,7 @@ Axoview Git SHA
    +-> release-manifest.json
 ```
 
-A release is built once. Dev deploys that exact SHA. Only after the dev smoke test succeeds is a dev promotion marker written. Production refuses to deploy a SHA without that marker.
+A release is built once (started by hand from the Axoview repo, **Publish AWS release**). Dev deploys that exact SHA through Argo CD: the deploy commits the image digest to `deploy/k8s/overlays/dev` and Argo CD in the dev cluster syncs it ([docs/gitops.md](docs/gitops.md)). Only after the dev smoke test succeeds is a dev promotion marker written. Production refuses to deploy a SHA without that marker.
 
 ## Repository layout
 
@@ -68,7 +68,8 @@ global/dns/            Route 53 hosted zone
 modules/environment/   reusable complete environment
 envs/dev/              dev stack
 envs/prod/             prod stack
-k8s/                   Axoview runtime template
+deploy/k8s/            Argo CD-synced workload: base/, overlays/<env>/ (release pin), argocd/ (Helm values)
+k8s/                   older hardened runtime template, not deployed (see docs/gitops.md)
 .github/workflows/     validate, publish, apply, promote
 docs/                  operating documentation
 ```
