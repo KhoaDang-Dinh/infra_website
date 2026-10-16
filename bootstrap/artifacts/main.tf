@@ -368,9 +368,9 @@ data "aws_iam_policy_document" "deployer" {
 
   # The argocd job of Apply infrastructure installs these into the cluster.
   statement {
-    sid       = "ReadGitOpsKeys"
-    effect    = "Allow"
-    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    sid     = "ReadGitOpsKeys"
+    effect  = "Allow"
+    actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
     resources = each.key == "dev" ? [
       aws_secretsmanager_secret.gitops["argocd-repo-key"].arn,
       aws_secretsmanager_secret.gitops["image-updater-key"].arn,
