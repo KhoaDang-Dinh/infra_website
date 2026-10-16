@@ -476,6 +476,30 @@ global_vars() {   # global_vars <domain> <existing zone id or empty>
   if [ -n "$2" ]; then GLOBAL_VARS+=(-var "existing_zone_id=$2"); fi
 }
 
+# The zone-ID parameter can exist in AWS without being in this state: the
+# state moved (legacy key, a new TF_CONFIG_S3_URI), was lost, or an earlier
+# run created the parameter but never saved state. Planning would then try to
+# create it again and fail with ParameterAlreadyExists, so import it first;
+# the plan that follows rewrites its value to the zone resolved above.
+# Runs in global/dns after tf_init and global_vars.
+adopt_zone_id_parameter() {
+  local name=/axoview/global/route53_zone_id address=aws_ssm_parameter.route53_zone_id err
+  if terraform state list 2>/dev/null | grep -qxF "$address"; then
+    return 0
+  fi
+  if err="$(aws ssm get-parameter --name "$name" --region "$AWS_REGION" 2>&1 >/dev/null)"; then
+    echo "Global DNS: $name exists in AWS but not in the state; importing it."
+    terraform import -input=false -no-color "${GLOBAL_VARS[@]}" "$address" "$name"
+  elif grep -q ParameterNotFound <<<"$err"; then
+    return 0
+  elif grep -qi 'AccessDenied\|not authorized' <<<"$err"; then
+    echo "::warning::Cannot read $name to check whether it already exists (runner lacks ssm:GetParameter on /axoview/global/*); planning without importing it."
+  else
+    echo "::error::Cannot check $name: $err"
+    exit 1
+  fi
+}
+
 global_apply() {
   local domain hash err
   NEED=false; FIRST=false; BROKEN=false
@@ -511,6 +535,7 @@ global_apply() {
   tf_init "$GLOBAL_STATE_KEY"
   resolve_zone "$domain"
   global_vars "$domain" "$EXISTING_ZONE_ID"
+  adopt_zone_id_parameter
 
   "$TF_RUN" plan -out=tfplan "${GLOBAL_VARS[@]}"
   if ! "$TF_RUN" apply -auto-approve tfplan; then

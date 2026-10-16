@@ -1,5 +1,15 @@
 name: Deploy Axoview release
 
+# GitOps deploy of one immutable Axoview release (published by Publish Axoview
+# artifacts):
+#   1. pin deploy/k8s/overlays/<env> to the release's ECR digest and commit it
+#      to this branch (dev -> dev, main -> prod);
+#   2. make sure Argo CD, the runtime config and the Application exist in the
+#      environment's cluster (.github/scripts/argocd-bootstrap.sh);
+#   3. wait for Argo CD to sync that commit, including its in-cluster smoke test;
+#   4. only then publish the frontend, so a new UI never calls an old API;
+#   5. record the promotion (prod requires the dev record).
+
 on:
   workflow_dispatch:
     inputs:
@@ -26,7 +36,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  # contents: write lets the job commit the overlay that Argo CD syncs.
+  contents: write
   id-token: write
 
 concurrency:
@@ -36,6 +47,8 @@ concurrency:
 jobs:
   guard:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Enforce branch/environment promotion
         shell: bash
@@ -55,9 +68,25 @@ jobs:
     environment: ${{ inputs.environment }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
+      TARGET_ENV: ${{ inputs.environment }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
 
     steps:
+      # The branch tip, not the dispatch SHA: the overlay commit goes on top of it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Require the Argo CD repository key
+        shell: bash
+        env:
+          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
+        run: |
+          if [ -z "$ARGOCD_REPO_SSH_KEY" ]; then
+            echo "::error::Secret ARGOCD_REPO_SSH_KEY is not set. Argo CD needs a read-only deploy key for this repository; see docs/gitops.md."
+            exit 1
+          fi
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v5
@@ -78,9 +107,86 @@ jobs:
           release_sha: ${{ inputs.release_sha }}
           component: full
 
-      - name: Download frontend release
+      - name: Resolve immutable backend image
+        id: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          DIGEST="$(jq -r .backend.digest release-manifest.json)"
+          REPOSITORY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY"
+          {
+            echo "repository=$REPOSITORY"
+            echo "digest=$DIGEST"
+            echo "image=$REPOSITORY@$DIGEST"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Pin overlay to the release and commit it
+        id: gitops
+        shell: bash
         env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
+          REPOSITORY: ${{ steps.backend.outputs.repository }}
+          DIGEST: ${{ steps.backend.outputs.digest }}
+        run: |
+          set -euo pipefail
+          OVERLAY="deploy/k8s/overlays/$TARGET_ENV"
+
+          .github/scripts/set-k8s-release.sh "$TARGET_ENV" "$REPOSITORY" "$DIGEST" "$RELEASE_SHA"
+          .github/scripts/check-k8s-manifests.sh --require-pinned "$OVERLAY"
+
+          if git diff --quiet -- "$OVERLAY"; then
+            echo "$OVERLAY already pins this release; nothing to commit."
+            echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$OVERLAY"
+          git commit -q -m "deploy($TARGET_ENV): axoview ${RELEASE_SHA:0:12}" \
+            -m "Release: $RELEASE_SHA" \
+            -m "Image: $REPOSITORY@$DIGEST" \
+            -m "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          # Someone may have pushed to the branch since checkout.
+          for attempt in 1 2 3; do
+            if git push -q origin "HEAD:$GITHUB_REF_NAME"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Could not push the overlay commit to $GITHUB_REF_NAME."
+              exit 1
+            fi
+            git pull -q --rebase origin "$GITHUB_REF_NAME"
+          done
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Committed $(git rev-parse --short HEAD) to $GITHUB_REF_NAME."
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Ensure Argo CD, runtime config and Application
+        shell: bash
+        env:
+          ENV_NAME: ${{ inputs.environment }}
+          GIT_BRANCH: ${{ github.ref_name }}
+          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
+        run: .github/scripts/argocd-bootstrap.sh
+
+      - name: Wait for Argo CD to roll out the release
+        id: argocd
+        shell: bash
+        run: .github/scripts/argocd-wait.sh "${{ steps.backend.outputs.image }}" "${{ steps.gitops.outputs.commit }}" 900
+
+      - name: Show backend rollout
+        shell: bash
+        run: |
+          kubectl -n axoview get deployment axoview-api
+          kubectl -n axoview get pods -l app=axoview-api
+          kubectl -n axoview get service axoview-api
+
+      # Frontend after backend: the new UI only goes live once its API is up.
+      - name: Download frontend release
         shell: bash
         run: |
           set -euo pipefail
@@ -88,7 +194,7 @@ jobs:
           rm -rf frontend-release
           mkdir -p frontend-release
 
-          aws s3 sync             "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/"             frontend-release/             --only-show-errors
+          aws s3 sync "s3://$ARTIFACT_BUCKET/releases/$RELEASE_SHA/frontend/" frontend-release/ --only-show-errors
 
           test -f frontend-release/index.html
           test -f frontend-release/app.html
@@ -98,7 +204,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          aws s3 sync             frontend-release/             "s3://$FRONTEND_BUCKET/"             --delete             --exclude "*.html"             --cache-control "public,max-age=31536000,immutable"             --only-show-errors
+          aws s3 sync frontend-release/ "s3://$FRONTEND_BUCKET/" \
+            --delete \
+            --exclude "*.html" \
+            --cache-control "public,max-age=31536000,immutable" \
+            --only-show-errors
 
       - name: Deploy HTML entry points without long cache
         shell: bash
@@ -108,7 +218,10 @@ jobs:
           while IFS= read -r -d '' file; do
             key="${file#frontend-release/}"
 
-            aws s3 cp               "$file"               "s3://$FRONTEND_BUCKET/$key"               --content-type "text/html; charset=utf-8"               --cache-control "no-cache, no-store, must-revalidate"               --only-show-errors
+            aws s3 cp "$file" "s3://$FRONTEND_BUCKET/$key" \
+              --content-type "text/html; charset=utf-8" \
+              --cache-control "no-cache, no-store, must-revalidate" \
+              --only-show-errors
           done < <(find frontend-release -type f -name '*.html' -print0)
 
       - name: Invalidate CloudFront entry points
@@ -117,110 +230,25 @@ jobs:
         run: |
           set -euo pipefail
 
-          INVALIDATION_ID="$(aws cloudfront create-invalidation             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --paths "/" "/index.html" "/app" "/app.html"             --query 'Invalidation.Id'             --output text)"
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths "/" "/index.html" "/app" "/app.html" \
+            --query 'Invalidation.Id' \
+            --output text)"
 
           echo "id=$INVALIDATION_ID" >> "$GITHUB_OUTPUT"
           echo "Waiting for CloudFront invalidation $INVALIDATION_ID"
 
-          aws cloudfront wait invalidation-completed             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID"             --id "$INVALIDATION_ID"
-
-      - name: Resolve immutable backend image
-        id: backend
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
-        shell: bash
-        run: |
-          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-          DIGEST="$(jq -r .backend.digest release-manifest.json)"
-          IMAGE="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY@$DIGEST"
-          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-
-      - name: Configure kubectl
-        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
-
-      - name: Materialize Axoview runtime config from SSM
-        id: runtime_config
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          kubectl create namespace axoview --dry-run=client -o yaml | kubectl apply -f -
-
-          kubectl -n axoview create configmap axoview-runtime-config \
-            --from-literal=PUBLIC_BASE_URL="$PUBLIC_BASE_URL" \
-            --from-literal=AXOVIEW_DATA_BUCKET="$DATA_BUCKET" \
-            --from-literal=AXOVIEW_DYNAMODB_TABLE="$DYNAMODB_TABLE" \
-            --from-literal=COGNITO_USER_POOL_ID="$COGNITO_USER_POOL_ID" \
-            --from-literal=COGNITO_CLIENT_ID="$COGNITO_CLIENT_ID" \
-            --from-literal=COGNITO_ISSUER="$COGNITO_ISSUER" \
-            --dry-run=client -o yaml | kubectl apply -f -
-
-          CONFIG_REVISION="$(printf '%s\0' \
-            "$PUBLIC_BASE_URL" \
-            "$DATA_BUCKET" \
-            "$DYNAMODB_TABLE" \
-            "$COGNITO_USER_POOL_ID" \
-            "$COGNITO_CLIENT_ID" \
-            "$COGNITO_ISSUER" | sha256sum | cut -d' ' -f1)"
-
-          echo "revision=$CONFIG_REVISION" >> "$GITHUB_OUTPUT"
-
-      - name: Render and apply workload
-        env:
-          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
-          CONFIG_REVISION: ${{ steps.runtime_config.outputs.revision }}
-        shell: bash
-        run: |
-          sed \
-            -e "s|__BACKEND_IMAGE__|$BACKEND_IMAGE|g" \
-            -e "s|__CONFIG_REVISION__|$CONFIG_REVISION|g" \
-            deploy/k8s/axoview.yaml.tpl | kubectl apply -f -
-
-          kubectl -n axoview rollout status deployment/axoview-api --timeout=5m
-
-      - name: Verify backend deployment
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          kubectl -n axoview get deployment axoview-api
-          kubectl -n axoview get pods -l app=axoview-api
-          kubectl -n axoview get service axoview-api
-
-      # The ALB only accepts CloudFront's origin-facing addresses, so a
-      # GitHub-hosted runner cannot reach https://$API_ORIGIN_DOMAIN. Test the
-      # service inside the cluster instead.
-      - name: Smoke test backend
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          kubectl -n axoview port-forward service/axoview-api 18080:80 \
-            >/tmp/axoview-port-forward.log 2>&1 &
-          PF_PID=$!
-          trap 'kill "$PF_PID" >/dev/null 2>&1 || true' EXIT
-
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:18080/healthz | jq -e '.ok == true' >/dev/null; then
-              break
-            fi
-            if [ "$attempt" -eq 30 ]; then
-              cat /tmp/axoview-port-forward.log || true
-              echo "::error::Backend /healthz did not succeed through kubectl port-forward."
-              exit 1
-            fi
-            sleep 2
-          done
-
-          curl --fail --silent http://127.0.0.1:18080/api/config | jq -e '.serverStorage == false'
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --id "$INVALIDATION_ID"
 
       # Prod is public. Dev sits behind the WAF allow-list of operator CIDRs,
       # which GitHub-hosted runners are not on, so dev checks what was
-      # published instead of fetching the site.
+      # published instead of fetching the site. The API itself was already
+      # checked inside the cluster by Argo CD's PostSync smoke test.
       - name: Smoke test public application path
         shell: bash
-        env:
-          TARGET_ENV: ${{ inputs.environment }}
         run: |
           set -euo pipefail
 
@@ -243,17 +271,16 @@ jobs:
 
       # Prod requires this record for the same release SHA (see the CD gate).
       - name: Record successful deployment
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
-          TARGET_ENV: ${{ inputs.environment }}
         shell: bash
+        env:
+          GITOPS_COMMIT: ${{ steps.gitops.outputs.commit }}
         run: |
           set -euo pipefail
 
           jq -n \
             --arg releaseSha "$RELEASE_SHA" \
             --arg environment "$TARGET_ENV" \
-            --arg infrastructureSha "$GITHUB_SHA" \
+            --arg infrastructureSha "$GITOPS_COMMIT" \
             --arg workflowRun "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg deployedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             '{releaseSha: $releaseSha, environment: $environment, infrastructureSha: $infrastructureSha,
@@ -263,13 +290,12 @@ jobs:
 
       - name: Deployment summary
         if: ${{ always() }}
+        shell: bash
         env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
-          TARGET_ENV: ${{ inputs.environment }}
           BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
+          GITOPS_COMMIT: ${{ steps.gitops.outputs.commit }}
           INVALIDATION_ID: ${{ steps.cloudfront.outputs.id }}
           JOB_STATUS: ${{ job.status }}
-        shell: bash
         run: |
           # printf with single-quoted formats: backticks inside a double-quoted
           # echo are command substitution and would execute each value.
@@ -278,10 +304,11 @@ jobs:
             printf '## Axoview deployment (%s)\n\n' "$JOB_STATUS"
             printf -- '- Environment: `%s`\n' "$TARGET_ENV"
             printf -- '- Release: `%s`\n' "$RELEASE_SHA"
+            printf -- '- GitOps commit: `%s` (`deploy/k8s/overlays/%s` on `%s`)\n' "${GITOPS_COMMIT:-n/a}" "$TARGET_ENV" "$GITHUB_REF_NAME"
+            printf -- '- Backend image: `%s`\n' "${BACKEND_IMAGE:-n/a}"
             printf -- '- Frontend bucket: `%s`\n' "${FRONTEND_BUCKET:-n/a}"
             printf -- '- CloudFront distribution: `%s`\n' "${CLOUDFRONT_DISTRIBUTION_ID:-n/a}"
             printf -- '- CloudFront invalidation: `%s`\n' "${INVALIDATION_ID:-n/a}"
-            printf -- '- Backend image: `%s`\n' "${BACKEND_IMAGE:-n/a}"
             printf -- '- EKS cluster: `%s`\n' "${EKS_CLUSTER_NAME:-n/a}"
             printf -- '- Public URL: `%s`\n' "${PUBLIC_BASE_URL:-n/a}"
             printf -- '- API origin: `https://%s`\n' "${API_ORIGIN_DOMAIN:-n/a}"

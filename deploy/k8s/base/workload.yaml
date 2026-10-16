@@ -1,19 +1,27 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: axoview
----
+# Axoview API workload, synced by Argo CD from deploy/k8s/overlays/<env>.
+#
+# Same objects and settings the kubectl-based deploy applied, so Argo CD takes
+# them over in place. Two differences:
+#   - the image is the placeholder `axoview-api`; each overlay pins it to the
+#     released ECR digest with Kustomize `images:`.
+#   - no config-revision annotation: the deploy workflow restarts the pods when
+#     the runtime ConfigMap (built from SSM, not stored in Git) changes.
+# The selector label `app: axoview-api` must not change: Deployment selectors
+# are immutable, so changing it would block every sync.
+#
+# Keep this directory free of Ingress, LoadBalancer Services and
+# PersistentVolumeClaims. Those make controllers create AWS resources that
+# Terraform does not track and that would block the VPC from being destroyed;
+# .github/scripts/check-k8s-manifests.sh fails the deploy if any appear.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: axoview-api
-  namespace: axoview
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: axoview-api
-  namespace: axoview
 spec:
   replicas: 2
   strategy:
@@ -28,13 +36,11 @@ spec:
     metadata:
       labels:
         app: axoview-api
-      annotations:
-        axoview/config-revision: "__CONFIG_REVISION__"
     spec:
       serviceAccountName: axoview-api
       containers:
         - name: api
-          image: __BACKEND_IMAGE__
+          image: axoview-api
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -79,11 +85,11 @@ spec:
         seccompProfile:
           type: RuntimeDefault
 ---
+# The Terraform-managed ALB targets the nodes on this fixed NodePort.
 apiVersion: v1
 kind: Service
 metadata:
   name: axoview-api
-  namespace: axoview
 spec:
   type: NodePort
   selector:
@@ -98,7 +104,6 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: axoview-api
-  namespace: axoview
 spec:
   scaleTargetRef:
     apiVersion: apps/v1

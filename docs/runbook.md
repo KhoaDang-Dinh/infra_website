@@ -104,7 +104,14 @@ The dev stack creates:
 
 ## 5. Publish Axoview
 
-Run **Publish Axoview artifacts** from the infra `dev` branch.
+One-time: set up the Argo CD deploy key and the Axoview dispatch token
+([gitops.md, One-time setup](gitops.md#one-time-setup)).
+
+Normally, run **Publish AWS release** in the Axoview repository from its `dev` branch
+(tick `deploy` to also do step 6). It waits for that commit's CI Gate and Docker Gate,
+then starts the infra workflow below for exactly that SHA and follows it.
+
+You can also run **Publish Axoview artifacts** directly from the infra `dev` branch.
 
 Until `Dockerfile.backend` is merged into Axoview `dev`, select the Axoview branch that contains that Dockerfile. After merge, publish Axoview `dev`.
 
@@ -123,10 +130,18 @@ The workflow reads the dev deployment contract from SSM (it runs no Terraform, s
 it needs no tfvars) and:
 
 - verifies the release manifest, frontend artifact and ECR image;
-- copies the static build into the dev frontend bucket and invalidates CloudFront;
-- deploys the matching ECR image to EKS and waits for rollout;
-- smoke-tests the backend inside the cluster (`kubectl port-forward`; the ALB only accepts CloudFront), and the public site for prod. Dev is WAF-restricted, so for dev it checks the published files and that CloudFront is `Deployed`;
+- pins `deploy/k8s/overlays/dev` to the image digest and commits it to `dev`;
+- installs or updates Argo CD, the runtime ConfigMap (from SSM) and the Application
+  in the dev cluster, then waits until Argo CD has synced that commit, the API
+  rollout is healthy and its in-cluster smoke test (a PostSync hook calling
+  `/healthz` and `/api/config`; the ALB only accepts CloudFront) has passed;
+- only then copies the static build into the dev frontend bucket and invalidates
+  CloudFront, and smoke-tests the public site for prod. Dev is WAF-restricted, so
+  for dev it checks the published files and that CloudFront is `Deployed`;
 - writes `releases/<sha>/promotions/dev.json` in the artifact bucket only after all of that succeeds.
+
+See [gitops.md](gitops.md) for how Argo CD is set up, rollbacks, and why it cannot
+block the destroy workflows.
 
 ## 7. Promote to production
 
