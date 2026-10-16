@@ -235,6 +235,13 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
 
+      # One-time Argo CD deploy keys: generated here (the Terraform role may put
+      # secret values) when their Secrets Manager secrets are still empty. The
+      # argocd job below checks them against GitHub.
+      - name: Ensure Argo CD deploy keys
+        shell: bash
+        run: bash .github/scripts/gitops-keys.sh ensure
+
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
       - name: Save applied Terraform config to S3

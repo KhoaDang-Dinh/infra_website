@@ -101,20 +101,20 @@ it is not part of any overlay, and adding it to one would fail both checks.
 
 No GitHub secrets are involved on either side.
 
-1. **Deploy keys, stored in AWS Secrets Manager.** Bootstrap creates two empty
-   secrets, `axoview/gitops/argocd-repo-key` and `axoview/gitops/image-updater-key`
-   (output `gitops_secret_names`); only the deployer roles can read them.
-   ```bash
-   ssh-keygen -t ed25519 -N "" -C argocd-read -f argocd-read
-   ssh-keygen -t ed25519 -N "" -C image-updater-write -f image-updater-write
-   aws secretsmanager put-secret-value --secret-id axoview/gitops/argocd-repo-key --secret-string file://argocd-read
-   aws secretsmanager put-secret-value --secret-id axoview/gitops/image-updater-key --secret-string file://image-updater-write
-   ```
-   Then on infra_website, Settings -> Deploy keys: add `argocd-read.pub` **without**
-   write access and `image-updater-write.pub` **with** write access (only the dev
-   cluster gets it, and it only commits to `deploy/k8s/overlays/dev` on `dev`).
-   Delete the four local files. To rotate a key, repeat for that key and re-run
-   Apply infrastructure.
+1. **Deploy keys: the pipeline makes them, you paste two public keys.** Bootstrap
+   creates the empty secrets `axoview/gitops/argocd-repo-key` and
+   `axoview/gitops/image-updater-key`. On its first run, **Apply infrastructure**
+   generates both key pairs and stores the private keys there (they never leave
+   Secrets Manager). Its **argocd** job then checks each key against GitHub and,
+   until they are added, fails with the public keys in the run summary and a link
+   to Settings -> Deploy keys:
+   - `argocd-repo-key`: **without** write access (Argo CD only reads);
+   - `image-updater-key`: **with** write access (dev only; it commits image pins
+     to `deploy/k8s/overlays/dev` on `dev`).
+
+   Add both, re-run the **argocd** job, done. GitHub does not let a workflow token
+   add deploy keys (that takes repository admin), so this paste is the only manual
+   part. The job also notices a write key added without write access.
 2. **Axoview**: the repository variable `AWS_REGION`, and its self-hosted runner
    (PowerUserAccess) online. The runner reads the push role and repository names from
    SSM `/axoview/bootstrap/*` and assumes the role; nothing else to configure.

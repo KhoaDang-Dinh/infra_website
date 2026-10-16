@@ -154,6 +154,10 @@ apply_configmap_if_changed axoview-frontend-config "$(kubectl -n "$APP_NS" creat
     --dry-run=client -o json)" || true
 
 # --- 2. Argo CD and read access ---------------------------------------------
+# The keys must be on GitHub before Argo CD can use them; this prints the public
+# halves to add (and fails) until they are.
+"$ROOT/.github/scripts/gitops-keys.sh" verify "$ENV_NAME"
+
 # All keys this cluster needs, checked together so one run lists everything missing.
 : > "$tmp/missing"
 ARGOCD_REPO_KEY="$(deploy_key argocd-repo-key)" || true
