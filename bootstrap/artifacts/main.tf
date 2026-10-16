@@ -2,6 +2,7 @@ locals {
   artifact_bucket_name = "${var.project_name}-artifacts-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
   state_bucket_name    = "${var.project_name}-terraform-state-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
   ecr_repository_name  = "${var.project_name}-backend"
+  ecr_frontend_name    = "${var.project_name}-frontend"
 
   github_oidc_provider_arn = var.github_oidc_provider_arn != null ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
 
@@ -27,6 +28,7 @@ locals {
     terraform_state_bucket  = aws_s3_bucket.terraform_state.bucket
     artifact_bucket         = aws_s3_bucket.artifacts.bucket
     ecr_repository          = aws_ecr_repository.backend.name
+    ecr_frontend_repository = aws_ecr_repository.frontend.name
     terraform_dev_role_arn  = aws_iam_role.terraform_dev.arn
     terraform_prod_role_arn = aws_iam_role.terraform_prod.arn
     deployer_dev_role_arn   = aws_iam_role.deployer_dev.arn
@@ -127,6 +129,22 @@ resource "aws_ecr_repository" "backend" {
   }
 }
 
+# Static frontend build, shipped as an image (files under /site). The
+# frontend publish Job in each cluster copies it to that environment's bucket.
+resource "aws_ecr_repository" "frontend" {
+  name                 = local.ecr_frontend_name
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = false
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
 resource "aws_ssm_parameter" "bootstrap" {
   for_each = local.bootstrap_parameters
 
@@ -152,6 +170,13 @@ resource "aws_ssm_parameter" "ecr_repository" {
   name     = "/${var.project_name}/${each.key}/deployment/ecr_repository"
   type     = "String"
   value    = aws_ecr_repository.backend.name
+}
+
+resource "aws_ssm_parameter" "ecr_frontend_repository" {
+  for_each = local.deployment_environments
+  name     = "/${var.project_name}/${each.key}/deployment/ecr_frontend_repository"
+  type     = "String"
+  value    = aws_ecr_repository.frontend.name
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -181,8 +206,9 @@ data "aws_iam_policy_document" "github_artifact_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
+      # Axoview's own image-push workflow, on its release branches only.
       values = flatten([
-        for p in local.infra_subject_prefixes : ["${p}:ref:refs/heads/dev", "${p}:ref:refs/heads/main"]
+        for p in local.app_subject_prefixes : ["${p}:ref:refs/heads/dev", "${p}:ref:refs/heads/master"]
       ])
     }
   }
@@ -193,27 +219,10 @@ resource "aws_iam_role" "artifact_publisher" {
   assume_role_policy = data.aws_iam_policy_document.github_artifact_trust.json
 }
 
+# Axoview pushes its release images here and nothing else: the registry is
+# the only contract between the application and this repository. Argo CD
+# Image Updater picks new images up from ECR.
 data "aws_iam_policy_document" "artifact_publisher" {
-  statement {
-    sid    = "ListArtifactBucket"
-    effect = "Allow"
-    actions = [
-      "s3:ListBucket",
-      "s3:GetBucketLocation",
-    ]
-    resources = [aws_s3_bucket.artifacts.arn]
-  }
-
-  statement {
-    sid    = "PublishArtifactObjects"
-    effect = "Allow"
-    actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-    ]
-    resources = ["${aws_s3_bucket.artifacts.arn}/releases/*"]
-  }
-
   statement {
     sid       = "EcrLogin"
     effect    = "Allow"
@@ -222,7 +231,7 @@ data "aws_iam_policy_document" "artifact_publisher" {
   }
 
   statement {
-    sid    = "PushBackendImage"
+    sid    = "PushReleaseImages"
     effect = "Allow"
     actions = [
       "ecr:BatchCheckLayerAvailability",
@@ -234,22 +243,7 @@ data "aws_iam_policy_document" "artifact_publisher" {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    resources = [aws_ecr_repository.backend.arn]
-  }
-
-  statement {
-    sid    = "ReadArtifactDeploymentParameters"
-    effect = "Allow"
-    actions = [
-      "ssm:GetParameter",
-      "ssm:GetParameters",
-    ]
-    resources = flatten([
-      for environment in local.deployment_environments : [
-        "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/${environment}/deployment/artifact_bucket",
-        "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/${environment}/deployment/ecr_repository",
-      ]
-    ])
+    resources = [aws_ecr_repository.backend.arn, aws_ecr_repository.frontend.arn]
   }
 }
 

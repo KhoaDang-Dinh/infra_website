@@ -1,0 +1,68 @@
+name: Promote dev to prod
+
+# Opens a pull request to main that pins deploy/k8s/overlays/prod to exactly the
+# images dev is running (a master-<sha> release, see promote-to-prod.sh).
+# Merging it is the production approval; Argo CD in the prod cluster then syncs
+# it, smoke-tests the API in-cluster and publishes the frontend.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: promote-prod
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Run Promote dev to prod from main (it opens a PR against main)."
+          exit 1
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Pin prod to dev's release
+        id: promote
+        run: |
+          git fetch -q origin dev
+          .github/scripts/promote-to-prod.sh origin/dev
+
+      - name: Open the promotion pull request
+        if: ${{ steps.promote.outputs.changed == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.promote.outputs.sha }}
+        run: |
+          set -euo pipefail
+          BRANCH="promote/prod-${SHA:0:12}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -q -c "$BRANCH"
+          git add deploy/k8s/overlays/prod
+          git commit -q -m "deploy(prod): promote axoview master-${SHA:0:12}" \
+            -m "Pins deploy/k8s/overlays/prod to the images dev runs (axoview master $SHA)." \
+            -m "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          git push -q --force origin "HEAD:$BRANCH"
+
+          EXISTING="$(gh pr list --head "$BRANCH" --base main --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$EXISTING" ]; then
+            echo "Promotion PR already open: $EXISTING"
+            exit 0
+          fi
+          BODY="Pins prod to axoview master \`$SHA\`, the release dev is running (images \`master-$SHA\` in ECR).
+
+          Merging deploys it: Argo CD in the prod cluster syncs the overlay, runs the in-cluster API smoke test, then publishes the frontend.
+          Roll back by reverting this PR."
+          if ! gh pr create --base main --head "$BRANCH" --title "deploy(prod): promote axoview master-${SHA:0:12}" --body "$BODY"; then
+            echo "::warning::Could not open the PR (allow GitHub Actions to create pull requests under Settings > Actions > General, or open it yourself): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH"
+          fi

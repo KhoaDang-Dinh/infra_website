@@ -1,6 +1,6 @@
-# Not pinned to a release yet. The first run of the Deploy Axoview release
-# workflow for dev rewrites this file (.github/scripts/set-k8s-release.sh),
-# commits it, and only then creates the Argo CD Application that syncs it.
+# Release pin for dev, synced by Argo CD in the dev cluster. Not pinned yet:
+# Argo CD Image Updater writes the images block here when Axoview first pushes
+# release images to ECR (dev-<sha> or master-<sha> tags).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

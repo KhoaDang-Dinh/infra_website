@@ -1,97 +1,53 @@
-# Axoview artifact pipeline
+# Axoview release images
 
-The first infrastructure milestone is intentionally smaller than a full website deployment. It proves that GitHub can produce immutable Axoview application artifacts and publish them to AWS without long-lived AWS credentials.
+The registry is the contract between `KhoaDang-Dinh/axoview` and this repository.
+Axoview builds and pushes images; everything after that (which image runs where,
+promotion, rollback) is Git in this repository, applied by Argo CD
+([gitops.md](gitops.md)).
 
-## Architecture
+## The contract
 
-```text
-KhoaDang-Dinh/axoview
-        |
-        | selected git ref
-        v
-KhoaDang-Dinh/infra_website GitHub Actions
-        |
-        | GitHub OIDC
-        v
-AWS IAM role
-   |             |
-   v             v
-private S3      private ECR
-frontend        backend image
-release         <git-sha>
-<git-sha>/
-```
+| Image | Built from (axoview) | Content |
+|---|---|---|
+| `<account>.dkr.ecr.<region>.amazonaws.com/axoview-backend:<tag>` | `Dockerfile.backend` | the API, port 3001, `/healthz` |
+| `<account>.dkr.ecr.<region>.amazonaws.com/axoview-frontend:<tag>` | `Dockerfile`, target `frontend` | the static build under `/site` (busybox base, for `cp`) |
 
-Artifacts are environment-neutral. Dev and production should deploy the exact same release identified by the Axoview Git SHA.
+- `<tag>` is `<branch>-<git sha>`, branch `dev` or `master`, 40-character SHA.
+- Both repositories have **immutable tags** and scan on push, and keep images
+  forever (`force_delete = false`, no lifecycle expiry), so a pin in Git always
+  resolves, including after an environment is destroyed and rebuilt.
+- A release is both images with the same tag. Image Updater tracks each image's
+  newest `dev-*`/`master-*` tag; prod promotion refuses a pair from different commits.
 
-## AWS resources
+## Who can push
 
-`bootstrap/artifacts` creates:
+`bootstrap/artifacts` creates the role `axoview-github-artifact-publisher`
+(output `github_artifact_publisher_role_arn`):
 
-- one private, versioned S3 artifact bucket;
-- S3 Block Public Access on all four bucket settings;
-- SSE-S3 encryption, avoiding a customer-managed KMS key charge for this artifact store;
-- one private ECR repository with immutable tags and scan-on-push;
-- the GitHub Actions OIDC provider, unless an existing provider ARN is supplied;
-- one least-privilege IAM role that can publish release objects and push the backend repository.
+- **Trust:** GitHub OIDC, repository `KhoaDang-Dinh/axoview`, refs `dev` and `master` only.
+  Forks, pull requests and other branches cannot assume it.
+- **Permissions:** ECR push to `axoview-backend` and `axoview-frontend`, nothing else.
 
-AWS recommends limiting GitHub OIDC role trust with the `token.actions.githubusercontent.com:sub` condition. This stack allows only the `dev` and `main` branches of `KhoaDang-Dinh/infra_website`.
-
-## Bootstrap once
-
-This stack cannot use its own GitHub role until the role exists. Run the initial Terraform apply from a trusted administrative AWS session:
-
-```bash
-cd bootstrap/artifacts
-cp terraform.tfvars.example terraform.tfvars
-terraform init
-terraform plan
-terraform apply
-```
-
-If the AWS account already has the GitHub OIDC provider `token.actions.githubusercontent.com`, set `github_oidc_provider_arn` in `terraform.tfvars` rather than creating a duplicate.
-
-After apply, copy the outputs into GitHub repository variables on `KhoaDang-Dinh/infra_website`:
+Axoview's **Push images to ECR** workflow uses it. Set two repository variables in
+the axoview repository (not secrets):
 
 ```text
-AWS_REGION                         = <aws_region>
-AWS_ARTIFACT_PUBLISHER_ROLE_ARN    = <github_artifact_publisher_role_arn>
-AXOVIEW_ARTIFACT_BUCKET            = <artifact_bucket_name>
-AXOVIEW_ECR_REPOSITORY             = <ecr_repository_name>
+AWS_REGION                    = <aws_region>
+AWS_IMAGE_PUBLISHER_ROLE_ARN  = <github_artifact_publisher_role_arn>
 ```
 
-No AWS access key or secret access key should be stored in GitHub.
+No AWS keys and no GitHub tokens for this repository are stored in Axoview.
 
-## Publish a release
+## Who can read
 
-Run the **Publish Axoview artifacts** workflow from the `dev` branch and choose an Axoview ref.
+Only the dev cluster's Argo CD Image Updater (Pod Identity role
+`axoview-dev-image-updater`, ECR read) to find new tags, and the EKS nodes to pull
+images. Prod never looks for new images; it runs what `deploy/k8s/overlays/prod`
+pins.
 
-The workflow resolves that ref to an immutable commit SHA and publishes:
+## Releasing
 
-```text
-s3://<artifact-bucket>/releases/<git-sha>/frontend/
-s3://<artifact-bucket>/releases/<git-sha>/release-manifest.json
+See [runbook.md, steps 5 and 6](runbook.md#5-release-axoview-to-dev).
 
-<account>.dkr.ecr.<region>.amazonaws.com/axoview-backend:<git-sha>
-```
-
-ECR tags are immutable. If the SHA already exists, the workflow reuses it rather than attempting to overwrite it.
-
-The release manifest records the frontend URI, ECR image URI, and image digest. **Deploy Axoview release** consumes it rather than rebuilding Axoview: it pins the digest in `deploy/k8s/overlays/<env>` for Argo CD ([gitops.md](gitops.md)).
-
-Publishing is started by hand: **Publish AWS release** in the Axoview repository dispatches this workflow for the commit it runs on (Axoview `dev` -> infra `dev`, `master` -> `main`).
-
-## Current Axoview branch note
-
-The backend-only Dockerfile currently exists on the Axoview service branch until its application PR is merged. For the first pipeline test, select that branch as `app_ref`. After it merges to Axoview `dev`, use `dev`.
-
-## Next infrastructure milestone
-
-After this pipeline succeeds:
-
-1. dev S3 website origin + CloudFront;
-2. `dev.<domain>` Route 53 + ACM;
-3. dev EKS/ALB consuming the ECR image digest;
-4. verify `https://dev.<domain>/`, `/app`, and `/api/config`;
-5. then add Cognito and the tenant-aware data layer;
-6. promote the same release manifest to production.
+The `releases/` prefix in the artifact bucket holds frontend builds and manifests from
+the earlier pipeline; nothing reads it any more.

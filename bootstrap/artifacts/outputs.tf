@@ -18,8 +18,13 @@ output "ecr_repository_url" {
   value       = aws_ecr_repository.backend.repository_url
 }
 
+output "ecr_frontend_repository_url" {
+  description = "ECR repository URL for Axoview frontend images."
+  value       = aws_ecr_repository.frontend.repository_url
+}
+
 output "github_artifact_publisher_role_arn" {
-  description = "IAM role assumed by the artifact publishing workflow."
+  description = "IAM role Axoview's Push images to ECR workflow assumes (set it as the AWS_IMAGE_PUBLISHER_ROLE_ARN variable in the axoview repo)."
   value       = aws_iam_role.artifact_publisher.arn
 }
 

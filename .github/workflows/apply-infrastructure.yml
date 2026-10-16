@@ -27,6 +27,8 @@ concurrency:
 jobs:
   apply:
     runs-on: self-hosted
+    outputs:
+      deploy_role: ${{ steps.stack.outputs.deploy_role }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
@@ -254,3 +256,66 @@ jobs:
       - name: Outputs
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform output
+
+  # GitOps: Argo CD (and, for dev, Image Updater) in the cluster this apply
+  # built or changed, plus the ConfigMaps Terraform's SSM outputs feed. From
+  # here on the cluster deploys itself from deploy/k8s/overlays/<target>.
+  # A separate job because only a job with `environment:` gets the OIDC subject
+  # the deployer role trusts (the Terraform role has no cluster access).
+  argocd:
+    needs: apply
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require the Argo CD repository keys
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
+          IMAGE_UPDATER_SSH_KEY: ${{ secrets.IMAGE_UPDATER_SSH_KEY }}
+        run: |
+          missing=""
+          [ -n "$ARGOCD_REPO_SSH_KEY" ] || missing="$missing ARGOCD_REPO_SSH_KEY"
+          if [ "$TARGET" = dev ] && [ -z "$IMAGE_UPDATER_SSH_KEY" ]; then missing="$missing IMAGE_UPDATER_SSH_KEY"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secret(s):$missing. See docs/gitops.md, One-time setup."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials (deployer role)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ needs.apply.outputs.deploy_role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform deployment contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: ${{ inputs.target }}
+          component: full
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Ensure Argo CD, Image Updater, config and Application
+        shell: bash
+        env:
+          ENV_NAME: ${{ inputs.target }}
+          GIT_BRANCH: ${{ github.ref_name }}
+          ARGOCD_REPO_SSH_KEY: ${{ secrets.ARGOCD_REPO_SSH_KEY }}
+          IMAGE_UPDATER_SSH_KEY: ${{ secrets.IMAGE_UPDATER_SSH_KEY }}
+        run: .github/scripts/argocd-bootstrap.sh
+
+      - name: Show Argo CD state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          kubectl -n argocd get applications.argoproj.io 2>/dev/null || true
+          kubectl -n axoview get deployment,pods 2>/dev/null || true

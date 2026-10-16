@@ -1,0 +1,98 @@
+# Publishes the frontend after every successful Argo CD sync.
+#
+# The frontend ships as an image (`axoview-frontend`, static files under /site)
+# so that ECR is the only contract between Axoview and this repository. This
+# PostSync hook runs in wave 1, after the API smoke test (wave 0) has passed,
+# so a new UI never goes live in front of an API that is not up:
+#   - init container: copy /site out of the frontend image,
+#   - aws-cli: sync to the environment's bucket (long-cached assets first, then
+#     no-cache HTML entry points) and invalidate CloudFront.
+# AWS access comes from EKS Pod Identity (role <project>-<env>-frontend-publisher,
+# modules/environment/gitops.tf); bucket and distribution come from the
+# axoview-frontend-config ConfigMap written by argocd-bootstrap.sh.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: axoview-frontend-publisher
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: axoview-frontend-publish
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: axoview-frontend-publisher
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: extract
+          image: axoview-frontend
+          command: ["/bin/sh", "-ec", "cp -R /site/. /work/ && test -f /work/index.html && test -f /work/app.html"]
+          volumeMounts:
+            - name: site
+              mountPath: /work
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: publish
+          image: public.ecr.aws/aws-cli/aws-cli:2.38.0
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              aws s3 sync /work/ "s3://$FRONTEND_BUCKET/" \
+                --delete --exclude "*.html" \
+                --cache-control "public,max-age=31536000,immutable" --only-show-errors
+              find /work -type f -name '*.html' | while read -r file; do
+                aws s3 cp "$file" "s3://$FRONTEND_BUCKET/${file#/work/}" \
+                  --content-type "text/html; charset=utf-8" \
+                  --cache-control "no-cache, no-store, must-revalidate" --only-show-errors
+              done
+              id="$(aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+                --paths "/" "/index.html" "/app" "/app.html" --query Invalidation.Id --output text)"
+              echo "Published frontend to s3://$FRONTEND_BUCKET; waiting for CloudFront invalidation $id."
+              aws cloudfront wait invalidation-completed --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" --id "$id"
+              echo "Frontend is live."
+          envFrom:
+            - configMapRef:
+                name: axoview-frontend-config
+          env:
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: site
+              mountPath: /work
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: site
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
