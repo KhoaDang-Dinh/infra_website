@@ -26,12 +26,14 @@ Important:
 - `AWS_REGION` is the AWS deployment region.
 - `ROOT_DOMAIN` is the DNS domain that Route 53 will manage.
 - `DEV_ALLOWED_IPV4_CIDRS_JSON` contains the public egress CIDR(s) of the **user/browser that needs to open the dev site**.
+- `ACCESS_CONTROL_MODE` (optional, dev only): `ON` (default) enforces that allowlist with a CloudFront WAF; `OFF` removes the WAF, so dev is public and the allowlist is not required.
 - Do **not** substitute the EC2 runner's public IP unless the runner itself is intentionally the dev viewer.
 
 ### Terraform inputs and what is saved in S3
 
-The operator inputs are `root_domain` (every stack) and `dev_allowed_ipv4_cidrs` (dev).
-They come from the GitHub variables `ROOT_DOMAIN` and `DEV_ALLOWED_IPV4_CIDRS_JSON`;
+The operator inputs are `root_domain` (every stack) and, for dev, `access_control_mode` (default `ON`)
+and `dev_allowed_ipv4_cidrs` (required while the mode is `ON`).
+They come from the GitHub variables `ROOT_DOMAIN`, `ACCESS_CONTROL_MODE` and `DEV_ALLOWED_IPV4_CIDRS_JSON`;
 no file has to exist. With `TF_CONFIG_S3_URI=s3://my-config-bucket/axoview` the
 workflows also use that bucket:
 

@@ -45,3 +45,13 @@ output "cognito_domain" {
 output "release_sha" {
   value = module.environment.release_sha
 }
+
+output "access_control_mode" {
+  description = "ON: WAF allowlist enforced on dev CloudFront. OFF: dev is public."
+  value       = local.access_control_on ? "ON" : "OFF"
+
+  precondition {
+    condition     = !local.access_control_on || length(var.dev_allowed_ipv4_cidrs) > 0
+    error_message = "access_control_mode is ON but dev_allowed_ipv4_cidrs is empty. Set DEV_ALLOWED_IPV4_CIDRS_JSON, or set ACCESS_CONTROL_MODE=OFF to make dev public."
+  }
+}

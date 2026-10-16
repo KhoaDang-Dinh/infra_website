@@ -40,6 +40,8 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
       DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ vars.DEV_ALLOWED_IPV4_CIDRS_JSON }}
+      # Dev WAF allowlist: ON (default) enforces DEV_ALLOWED_IPV4_CIDRS_JSON, OFF makes dev public.
+      ACCESS_CONTROL_MODE: ${{ vars.ACCESS_CONTROL_MODE }}
       # Optional S3 folder with dev.tfvars (same file the dev apply used).
       TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
 
@@ -67,7 +69,12 @@ jobs:
           set -euo pipefail
           required="AWS_REGION"
           if [ -z "${TF_CONFIG_S3_URI:-}" ]; then
-            required="$required ROOT_DOMAIN DEV_ALLOWED_IPV4_CIDRS_JSON"
+            required="$required ROOT_DOMAIN"
+            # The allowlist is only needed while access control is ON.
+            case "${ACCESS_CONTROL_MODE:-ON}" in
+              [Oo][Ff][Ff]) ;;
+              *) required="$required DEV_ALLOWED_IPV4_CIDRS_JSON" ;;
+            esac
           fi
           for name in $required; do
             test -n "${!name:-}" || {
@@ -149,6 +156,7 @@ jobs:
             echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
             if [ -n "$ROOT_DOMAIN" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN"; fi
             if [ -n "$DEV_ALLOWED_IPV4_CIDRS_JSON" ]; then echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"; fi
+            if [ -n "$ACCESS_CONTROL_MODE" ]; then echo "TF_VAR_access_control_mode=$ACCESS_CONTROL_MODE"; fi
             echo "TF_VAR_deployment_role_arn=$DEPLOY_ROLE"
           } >> "$GITHUB_ENV"
 

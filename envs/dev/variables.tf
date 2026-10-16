@@ -28,12 +28,19 @@ variable "kubernetes_version" {
   default = "1.36"
 }
 
-variable "dev_allowed_ipv4_cidrs" {
-  description = "Developer/public egress IPv4 CIDRs allowed to reach dev CloudFront."
-  type        = list(string)
+variable "access_control_mode" {
+  description = "ON: only dev_allowed_ipv4_cidrs reach dev CloudFront (WAF allowlist). OFF: no WAF, dev is public."
+  type        = string
+  default     = "ON"
 
   validation {
-    condition     = length(var.dev_allowed_ipv4_cidrs) > 0
-    error_message = "dev_allowed_ipv4_cidrs must contain at least one CIDR so dev is not publicly exposed."
+    condition     = contains(["ON", "OFF"], upper(var.access_control_mode))
+    error_message = "access_control_mode must be ON or OFF."
   }
+}
+
+variable "dev_allowed_ipv4_cidrs" {
+  description = "Developer/public egress IPv4 CIDRs allowed to reach dev CloudFront when access_control_mode is ON."
+  type        = list(string)
+  default     = []
 }
