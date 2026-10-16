@@ -87,6 +87,8 @@ DEV_ALLOWED_IPV4_CIDRS_JSON=["203.0.113.10/32"]
 ```
 
 `DEV_ALLOWED_IPV4_CIDRS_JSON` is the public egress CIDR of the **human/browser that must access dev**, not the EC2 runner IP.
+Dev is served over IPv4 only, so the address to list is the one `https://checkip.amazonaws.com` shows.
+Anyone else gets CloudFront's "Request blocked" page; if your ISP changes your IP, update the variable and run Apply infrastructure for dev again.
 
 1. Attach the bootstrap policy to the EC2 runner's instance profile.
 2. From `dev`, run **Apply infrastructure** with target `dev`. Its first step builds the
