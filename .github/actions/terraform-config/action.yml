@@ -128,7 +128,7 @@ runs:
         if [ "$TARGET" = "dev" ]; then
           case "$MODE" in
             ON) check dev_allowed_ipv4_cidrs DEV_ALLOWED_IPV4_CIDRS_JSON ;;
-            OFF) echo "::warning title=Dev access control OFF::No WAF allowlist: the dev site is open to everyone." ;;
+            OFF) echo "::warning title=Dev access control OFF::The WAF allows everyone: the dev site is open to the internet." ;;
             *) echo "::error::ACCESS_CONTROL_MODE must be ON or OFF. Got: $MODE"; exit 1 ;;
           esac
         fi

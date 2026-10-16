@@ -1,7 +1,9 @@
 locals {
   # access_control_mode ON (default): the CloudFront WAF lets in only
-  # dev_allowed_ipv4_cidrs and blocks everyone else. OFF: no WAF, dev is public
-  # (IPv6 back on too). Set by the GitHub variable ACCESS_CONTROL_MODE or dev.tfvars.
+  # dev_allowed_ipv4_cidrs and blocks everyone else. OFF: the WAF stays attached
+  # but allows everyone, so dev is public (IPv6 back on too). Switching only
+  # flips the WAF's default action. Set by the GitHub variable
+  # ACCESS_CONTROL_MODE or dev.tfvars.
   access_control_on = upper(var.access_control_mode) == "ON"
 }
 
@@ -54,5 +56,6 @@ module "environment" {
   kubernetes_version   = var.kubernetes_version
 
   nat_gateway_enabled       = true
-  viewer_allowed_ipv4_cidrs = local.access_control_on ? var.dev_allowed_ipv4_cidrs : []
+  viewer_access_control     = local.access_control_on ? "ON" : "OFF"
+  viewer_allowed_ipv4_cidrs = var.dev_allowed_ipv4_cidrs
 }
