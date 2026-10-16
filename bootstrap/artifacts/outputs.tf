@@ -4,7 +4,7 @@ output "artifact_bucket_name" {
 }
 
 output "terraform_state_bucket_name" {
-  description = "Versioned S3 bucket used by the global/dev/prod Terraform backends."
+  description = "Versioned S3 bucket used by the dev/prod Terraform backends."
   value       = aws_s3_bucket.terraform_state.bucket
 }
 
@@ -29,7 +29,7 @@ output "github_terraform_dev_role_arn" {
 }
 
 output "github_terraform_prod_role_arn" {
-  description = "IAM role assumed by the production/global infrastructure workflow."
+  description = "IAM role assumed by the production infrastructure workflow."
   value       = aws_iam_role.terraform_prod.arn
 }
 

@@ -29,15 +29,15 @@ if grep -qiE 'UnsupportedAvailabilityZone|availability zone.*(not supported|does
 elif grep -qi 'BucketNotEmpty' <<<"$TEXT"; then
   HINT="A bucket still has objects or versions. The destroy workflows empty the frontend bucket, and the data bucket only with allow_data_destroy=true."
 elif grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
-  HINT="Several hosted zones share the domain name. Run Apply infrastructure target=global from main: it adopts the zone the domain is delegated to, removes an empty duplicate Terraform created, and publishes the zone ID that the environments use."
+  HINT="Several hosted zones share the domain name. The foundation step of Apply infrastructure (global DNS) adopts the zone the domain is delegated to, removes an empty duplicate Terraform created, and publishes the zone ID the environments use; set ROUTE53_ZONE_ID if public DNS cannot tell them apart."
 elif grep -q 'route53_zone_id' <<<"$TEXT" && grep -qi 'ParameterNotFound\|couldn.t find\|not found' <<<"$TEXT"; then
-  HINT="global/dns has not published /axoview/global/route53_zone_id yet. Run Apply infrastructure target=global from main first."
+  HINT="Global DNS has not published /axoview/global/route53_zone_id yet. The foundation step of Apply infrastructure builds it; check that step in this run (it needs ROOT_DOMAIN and the bootstrap policy on the EC2 role)."
 elif grep -q 'no matching Route ?53 Hosted Zone\|no matching Route 53 Hosted Zone' <<<"$TEXT"; then
-  HINT="The Route 53 hosted zone for root_domain does not exist yet. Run Apply infrastructure target=global from main first, and check that ROOT_DOMAIN is spelled exactly like the zone."
+  HINT="The Route 53 hosted zone for root_domain does not exist yet. The foundation step of Apply infrastructure creates or adopts it; check that ROOT_DOMAIN is spelled exactly like the zone."
 elif grep -q 'dev_allowed_ipv4_cidrs' <<<"$TEXT"; then
   HINT="DEV_ALLOWED_IPV4_CIDRS_JSON must be a JSON list of CIDRs, e.g. [\"203.0.113.10/32\"]."
 elif grep -qi 'AccessDenied\|not authorized to perform' <<<"$TEXT"; then
-  HINT="The role named above lacks that permission. Terraform role permissions live in bootstrap/artifacts (terraform_iam_management for IAM): add the action there and merge to dev. The next Apply infrastructure or Destroy dev infrastructure run from dev re-applies bootstrap with the EC2 instance profile (it needs the bootstrap policy attached)."
+  HINT="The role named above lacks that permission. Terraform role permissions live in bootstrap/artifacts (terraform_iam_management for IAM): add the action there and merge to dev. The next Apply infrastructure run from dev re-applies bootstrap with the EC2 instance profile (it needs the bootstrap policy attached)."
 fi
 
 encode() { local s="$1"; s="${s//'%'/'%25'}"; s="${s//$'\r'/'%0D'}"; s="${s//$'\n'/'%0A'}"; printf '%s' "$s"; }
