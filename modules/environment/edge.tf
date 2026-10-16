@@ -142,6 +142,11 @@ resource "aws_route53_record" "alb_cert_validation" {
   type    = each.value.type
   ttl     = 60
   records = [each.value.record]
+
+  # ACM derives the validation CNAME from the domain and the account, so a
+  # record left by an earlier certificate (a lost or older state) has exactly
+  # this name and value. Overwrite adopts it instead of failing the apply.
+  allow_overwrite = true
 }
 
 resource "aws_acm_certificate_validation" "alb" {
@@ -226,6 +231,11 @@ resource "aws_route53_record" "viewer_cert_validation" {
   type    = each.value.type
   ttl     = 60
   records = [each.value.record]
+
+  # ACM derives the validation CNAME from the domain and the account, so a
+  # record left by an earlier certificate (a lost or older state) has exactly
+  # this name and value. Overwrite adopts it instead of failing the apply.
+  allow_overwrite = true
 }
 
 resource "aws_acm_certificate_validation" "viewer" {
