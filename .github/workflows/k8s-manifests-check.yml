@@ -14,6 +14,7 @@ on:
       - ".github/scripts/check-k8s-manifests.sh"
       - ".github/scripts/write-overlay.sh"
       - ".github/scripts/promote-to-prod.sh"
+      - ".github/scripts/publish-deploy-bundle.sh"
       - ".github/workflows/k8s-manifests-check.yml"
   workflow_dispatch:
 

@@ -29,6 +29,7 @@ locals {
     artifact_bucket          = aws_s3_bucket.artifacts.bucket
     ecr_repository           = aws_ecr_repository.backend.name
     ecr_frontend_repository  = aws_ecr_repository.frontend.name
+    ecr_deploy_repository    = aws_ecr_repository.deploy.name
     image_publisher_role_arn = aws_iam_role.artifact_publisher.arn
     terraform_dev_role_arn   = aws_iam_role.terraform_dev.arn
     terraform_prod_role_arn  = aws_iam_role.terraform_prod.arn
@@ -146,21 +147,19 @@ resource "aws_ecr_repository" "frontend" {
   }
 }
 
-# Git deploy keys for Argo CD, kept in AWS instead of GitHub secrets. Terraform
-# owns the secrets and who may read them; the key material is put in once by
-# hand (docs/gitops.md), so it never passes through Terraform state.
-#   argocd-repo-key     read-only deploy key: Argo CD in every cluster
-#   image-updater-key   write deploy key: Image Updater in the dev cluster
-# No recovery window, so a destroyed and rebuilt foundation can reuse the names.
-resource "aws_secretsmanager_secret" "gitops" {
-  for_each = toset(["argocd-repo-key", "image-updater-key"])
+# What each cluster's Argo CD deploys: deploy/k8s (base + one overlay) as an
+# OCI artifact, published by infra CI. Tags `dev` and `prod` move to the latest
+# published bundle (Argo CD follows them, like a branch); `<env>-<git sha>` tags
+# record every publish. Argo CD reads it with a 12-hour ECR token that an
+# in-cluster CronJob mints through Pod Identity, so no Git or registry key is
+# stored anywhere.
+resource "aws_ecr_repository" "deploy" {
+  name                 = "${var.project_name}-deploy"
+  image_tag_mutability = "MUTABLE"
+  force_delete         = false
 
-  name                    = "${var.project_name}/gitops/${each.key}"
-  description             = "SSH private key of an infra_website deploy key (${each.key}). Put the value with aws secretsmanager put-secret-value."
-  recovery_window_in_days = 0
-
-  tags = {
-    Project = var.project_name
+  encryption_configuration {
+    encryption_type = "AES256"
   }
 }
 
@@ -189,6 +188,13 @@ resource "aws_ssm_parameter" "ecr_repository" {
   name     = "/${var.project_name}/${each.key}/deployment/ecr_repository"
   type     = "String"
   value    = aws_ecr_repository.backend.name
+}
+
+resource "aws_ssm_parameter" "ecr_deploy_repository" {
+  for_each = local.deployment_environments
+  name     = "/${var.project_name}/${each.key}/deployment/ecr_deploy_repository"
+  type     = "String"
+  value    = aws_ecr_repository.deploy.name
 }
 
 resource "aws_ssm_parameter" "ecr_frontend_repository" {
@@ -364,17 +370,6 @@ data "aws_iam_policy_document" "deployer" {
   for_each = {
     dev  = aws_iam_role.deployer_dev.id
     prod = aws_iam_role.deployer_prod.id
-  }
-
-  # The argocd job of Apply infrastructure installs these into the cluster.
-  statement {
-    sid     = "ReadGitOpsKeys"
-    effect  = "Allow"
-    actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-    resources = each.key == "dev" ? [
-      aws_secretsmanager_secret.gitops["argocd-repo-key"].arn,
-      aws_secretsmanager_secret.gitops["image-updater-key"].arn,
-    ] : [aws_secretsmanager_secret.gitops["argocd-repo-key"].arn]
   }
 
   statement {

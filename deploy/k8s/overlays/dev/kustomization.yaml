@@ -1,6 +1,7 @@
-# Release pin for dev, synced by Argo CD in the dev cluster. Not pinned yet:
-# Argo CD Image Updater writes the images block here when Axoview first pushes
-# release images to ECR (dev-<sha> or master-<sha> tags).
+# The dev overlay, published to ECR as axoview-deploy:dev by Publish deploy
+# bundle and synced by Argo CD in the dev cluster. Images stay unpinned here on
+# purpose: Argo CD Image Updater sets the newest release images (dev-<sha> or
+# master-<sha>) on the dev Application itself.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

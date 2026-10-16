@@ -104,17 +104,15 @@ The dev stack creates:
 
 ## 5. Release Axoview to dev
 
-One-time: put the two deploy keys into Secrets Manager and set `AWS_REGION` in the
-Axoview repository ([gitops.md, One-time setup](gitops.md#one-time-setup)). **Apply infrastructure**
-(step 4) has already installed Argo CD and Image Updater in the dev cluster; that is
-its last job, **argocd**.
+One-time: set `AWS_REGION` in the Axoview repository. No keys are involved
+([gitops.md, One-time setup](gitops.md#one-time-setup)).
 
 In the Axoview repository, run **Push images to ECR** from `dev` (or `master`). It
 waits for the commit's CI Gate and Docker Gate, then pushes
 `axoview-backend:<branch>-<sha>` and `axoview-frontend:<branch>-<sha>`.
 
-Nothing else to run. Within a few minutes Argo CD Image Updater commits the new tags
-to `deploy/k8s/overlays/dev` on `dev`, and Argo CD:
+Nothing else to run. Within a few minutes Argo CD Image Updater sets the new tags on
+the dev Application, and Argo CD:
 
 - rolls out the API and waits for it to be healthy;
 - runs the in-cluster smoke test (`/healthz`, `/api/config`; the ALB only accepts
@@ -130,11 +128,13 @@ Prod runs only master releases that dev has already run.
 
 1. Merge Axoview to `master` and run **Push images to ECR** from `master`; dev picks
    the `master-<sha>` images up like any other release.
-2. When dev is good, run **Promote dev to prod** from infra `main`. It opens a pull
-   request pinning `deploy/k8s/overlays/prod` to exactly what dev runs, and refuses
-   anything but one `master-<sha>` release.
-3. Merging that PR is the production approval. Argo CD in the prod cluster syncs it
-   (API, smoke test, then frontend). Roll back by reverting the PR.
+2. When dev is good, run **Promote dev to prod** from infra `main`. It reads the dev
+   Application and opens a pull request pinning `deploy/k8s/overlays/prod` to exactly
+   what dev runs; it refuses unless dev is Synced and Healthy with its smoke test
+   passed, and unless the images are one `master-<sha>` release.
+3. Merging that PR is the production approval. The merge publishes the prod deploy
+   bundle and Argo CD in the prod cluster syncs it (API, smoke test, then frontend).
+   Roll back by reverting the PR.
 
 The first time, prod has no Application yet: after merging the first promotion PR,
 run **Apply infrastructure** from `main` (`target=prod`, `confirm_prod=PROD`) once;

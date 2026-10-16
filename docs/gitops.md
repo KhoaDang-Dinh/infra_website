@@ -1,68 +1,77 @@
 # GitOps deploys with Argo CD
 
-Each environment's cluster deploys itself from this repository with Argo CD:
+Each environment's cluster runs its own Argo CD, and nothing in the setup uses a
+key: not in GitHub, not in AWS, not in the cluster.
 
-| Environment | Branch | Path | What changes it |
-|---|---|---|---|
-| dev | `dev` | `deploy/k8s/overlays/dev` | Argo CD Image Updater, when Axoview pushes new images to ECR |
-| prod | `main` | `deploy/k8s/overlays/prod` | a **Promote dev to prod** pull request you merge |
+| Environment | Argo CD pulls | Images come from |
+|---|---|---|
+| dev | `<registry>/axoview-deploy:dev` (published from the `dev` branch) | Argo CD Image Updater, set on the dev Application |
+| prod | `<registry>/axoview-deploy:prod` (published from `main` once pinned) | `deploy/k8s/overlays/prod`, changed only by a **Promote dev to prod** PR |
 
-Axoview only pushes images ([artifact-pipeline.md](artifact-pipeline.md)). There is no
-deploy workflow and no GitHub-to-GitHub call: the registry is the interface, Git is the
-record of what runs, and Argo CD applies it.
+Git (`deploy/k8s`) stays the source; CI publishes it to ECR as an OCI artifact,
+and Argo CD reads it from there with a 12-hour ECR token minted inside the
+cluster through Pod Identity. Axoview only pushes images
+([artifact-pipeline.md](artifact-pipeline.md)).
 
 ## Release flow
 
 ```text
 axoview: Actions -> "Push images to ECR" (manual, dev or master)
-  CI Gate + Docker Gate green -> ECR axoview-backend:<branch>-<sha>, axoview-frontend:<branch>-<sha>
+  -> ECR axoview-backend:<branch>-<sha>, axoview-frontend:<branch>-<sha>
 
 dev cluster:
   Image Updater (every ~2 min): newest dev-*/master-* tag of each image
-    -> commits images: to deploy/k8s/overlays/dev on dev
-  Argo CD syncs the commit:
+    -> sets it on the dev Application (spec.source.kustomize.images)
+  Argo CD syncs:
     API Deployment rollout (HPA keeps its replica count)
     PostSync wave 0: smoke test  GET /healthz (ok: true), /api/config (serverStorage: false)
     PostSync wave 1: frontend    copy /site from the frontend image -> S3, invalidate CloudFront
 
 prod:
   infra Actions -> "Promote dev to prod" (from main)
-    requires dev to run one master-<sha> release (both images, same commit)
-    -> PR to main pinning deploy/k8s/overlays/prod to exactly those tags
-  merge -> Argo CD in prod syncs it, same order
+    reads the dev Application: must be Synced + Healthy, last sync (smoke test) succeeded,
+    images one master-<sha> release -> PR to main pinning deploy/k8s/overlays/prod
+  merge -> "Publish deploy bundle" pushes axoview-deploy:prod -> Argo CD in prod syncs, same order
 ```
 
-**Roll back** prod by reverting the promotion PR. Dev always follows the newest
-release image, so roll dev forward: revert the bad change in Axoview and push images
-again (a new commit, so new tags). Reverting Image Updater's commit alone does not
-stick, because it re-pins the newest tag on its next pass.
+Changes to `deploy/k8s` itself (base manifests, overlays) reach a cluster the same
+way: a push to `dev` or `main` runs **Publish deploy bundle**, and that
+environment's Argo CD picks the new bundle up within a few minutes. Every publish
+is also kept as `<env>-<git sha>` in ECR.
 
-**Do not** `kubectl apply`/`edit` the axoview namespace: Argo CD self-heal puts Git's
-version back. The HPA's replica count is the exception (ignored on purpose).
+**Roll back** prod by reverting the promotion PR (the revert republishes the bundle).
+Dev always follows the newest release image, so roll dev forward: revert the change in
+Axoview and push images again.
+
+**Do not** `kubectl apply`/`edit` the axoview namespace: Argo CD self-heal puts the
+bundle's version back. The HPA's replica count is the exception (ignored on purpose).
 
 ## What lives where
 
 | Thing | Source | Why |
 |---|---|---|
-| Deployment, Service (NodePort 30080), HPA, smoke-test and frontend-publish Jobs | `deploy/k8s/base` (Git) | the workload |
-| Image pins | `deploy/k8s/overlays/<env>` (Git) | the release |
-| `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild, so they must not be pinned in Git |
+| Deployment, Service (NodePort 30080), HPA, smoke-test and frontend-publish Jobs | `deploy/k8s/base` | the workload |
+| Prod image pins | `deploy/k8s/overlays/prod` (Git, via promotion PR) | the prod release |
+| Dev image pins | the dev Application, written by Image Updater | follows ECR; re-pinned after a rebuild |
+| Deploy bundles | ECR `axoview-deploy` (`dev`, `prod` move; `<env>-<sha>` kept) | what Argo CD pulls |
+| `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild |
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
 | Image Updater (dev only) | chart `argocd-image-updater` 1.3.2 (v1.3.1), `deploy/k8s/argocd/image-updater-values.yaml` | same |
-| AWS access in the cluster | Pod Identity roles `axoview-<env>-image-updater` (ECR read), `axoview-<env>-frontend-publisher` (bucket + invalidation), `modules/environment/gitops.tf` | no stored AWS keys |
-| Git access | Secrets Manager `axoview/gitops/argocd-repo-key` (read) and `axoview/gitops/image-updater-key` (write, dev only), read by the deployer role | no keys in GitHub; survive environment destroys |
+| Registry access for Argo CD | CronJob `argocd/argocd-ecr-token`, every 6 h, Pod Identity role `axoview-<env>-argocd-ecr` (read `axoview-deploy` only) | short-lived token, nothing stored |
+| Other AWS access in the cluster | Pod Identity roles `axoview-<env>-image-updater` (ECR read), `axoview-<env>-frontend-publisher` (bucket + invalidation), `modules/environment/gitops.tf` | no stored AWS keys |
 
 Versions are pinned in `.github/scripts/argocd-bootstrap.sh`; the next Apply
 infrastructure upgrades them.
 
 ## When the cluster is (re)built
 
-Apply infrastructure's last job, **argocd**, runs `argocd-bootstrap.sh` with the deployer
-role. It is idempotent: it writes the ConfigMaps from SSM (restarting the API when
-they changed), installs or upgrades Argo CD and, in dev, Image Updater with its ECR
-login script, and creates the Application. After a destroy and re-apply, Argo CD
-redeploys the pins already in Git, and the frontend Job republishes the frontend
-into the new bucket.
+Apply infrastructure publishes the environment's bundle (apply job, Terraform role)
+and then runs `argocd-bootstrap.sh` in its **argocd** job (deployer role). That is
+idempotent: ConfigMaps from SSM (restarting the API when they changed), Argo CD,
+the ECR-token CronJob (run once immediately), Image Updater in dev, and the
+Application. After a destroy and re-apply, prod comes back on the pins in Git; dev
+starts without pins and Image Updater sets the newest release within minutes. The
+frontend Job republishes the frontend into the new bucket either way.
 
 Prod's Application is only created once `overlays/prod` is pinned to a master
 release, so prod never deploys placeholders. After merging the first promotion PR,
@@ -70,10 +79,10 @@ run Apply infrastructure for prod once.
 
 ## Destroy safety
 
-Argo CD can block `terraform destroy` in two ways; both are designed out:
+Argo CD can block `terraform destroy` in three ways; all are designed out:
 
-1. **Finalizers.** Argo CD, Image Updater and the Application are not in Terraform
-   state (no Helm or Kubernetes provider), and the Application has no
+1. **Finalizers.** Argo CD, Image Updater, the CronJob and the Application are not in
+   Terraform state (no Helm or Kubernetes provider), and the Application has no
    `resources-finalizer`, so nothing waits on a controller while the cluster is deleted.
 2. **AWS resources made from inside the cluster.** An Ingress, Gateway, `type:
    LoadBalancer` Service or PVC makes a controller create load balancers, security
@@ -82,44 +91,40 @@ Argo CD can block `terraform destroy` in two ways; both are designed out:
      manifests check*, and again when promotion writes prod).
    - The destroy workflows run `check-cluster-leftovers.sh` before planning and stop
      if such load balancers or security groups exist (EBS volumes only warn).
+3. **Writes into Terraform's resources while the destroy runs.** Argo CD keeps
+   running until the cluster is deleted, about ten minutes into the destroy, and any
+   sync re-runs the frontend Job, refilling the frontend bucket after the workflow
+   emptied it. That bucket is disposable, so it has `force_destroy = true`; the data
+   bucket is still guarded.
 
-The Pod Identity associations are Terraform resources and go with the cluster.
+The Pod Identity roles are named `axoview-<env>-*`, so the destroy workflows' role
+step deletes them with the others; their associations are Terraform resources and go
+with the cluster. The `axoview-deploy` repository is shared foundation: environment
+destroys leave it, **Destroy shared infrastructure** empties and deletes it.
 `deploy/k8s/ingress.yaml.tpl` is an old, unused AWS Load Balancer Controller Ingress;
 it is not part of any overlay, and adding it to one would fail both checks.
 
 ## One-time setup
 
-No GitHub secrets are involved on either side.
+There are no keys to create. What remains:
 
-1. **Deploy keys, stored in AWS Secrets Manager.** Bootstrap creates two empty
-   secrets, `axoview/gitops/argocd-repo-key` and `axoview/gitops/image-updater-key`
-   (output `gitops_secret_names`); only the deployer roles can read them.
-   ```bash
-   ssh-keygen -t ed25519 -N "" -C argocd-read -f argocd-read
-   ssh-keygen -t ed25519 -N "" -C image-updater-write -f image-updater-write
-   aws secretsmanager put-secret-value --secret-id axoview/gitops/argocd-repo-key --secret-string file://argocd-read
-   aws secretsmanager put-secret-value --secret-id axoview/gitops/image-updater-key --secret-string file://image-updater-write
-   ```
-   Then on infra_website, Settings -> Deploy keys: add `argocd-read.pub` **without**
-   write access and `image-updater-write.pub` **with** write access (only the dev
-   cluster gets it, and it only commits to `deploy/k8s/overlays/dev` on `dev`).
-   Delete the four local files. To rotate a key, repeat for that key and re-run
-   Apply infrastructure.
-2. **Axoview**: the repository variable `AWS_REGION`, and its self-hosted runner
-   (PowerUserAccess) online. The runner reads the push role and repository names from
-   SSM `/axoview/bootstrap/*` and assumes the role; nothing else to configure.
-3. **Promotion PRs**: allow GitHub Actions to create pull requests (Settings ->
+1. **Axoview**: the repository variable `AWS_REGION`, and its self-hosted runner
+   (PowerUserAccess) online.
+2. **Promotion PRs**: allow GitHub Actions to create pull requests (Settings ->
    Actions -> General -> Workflow permissions). Without it, the workflow pushes the
    branch and prints a link to open the PR yourself.
-4. If you later protect `dev`, allow the Image Updater deploy key to push to it.
+
+If you created infra_website deploy keys for an earlier version of this setup, delete
+them under Settings -> Deploy keys; nothing uses them.
 
 ## Operating Argo CD
 
 ```bash
 aws eks update-kubeconfig --name <cluster> --region <region>
 kubectl -n argocd get application axoview                     # sync / health
-kubectl -n argocd get imageupdater axoview -o yaml            # dev: last images seen
-kubectl -n argocd logs deploy/argocd-image-updater            # dev: ECR / Git activity
+kubectl -n argocd get application axoview -o jsonpath='{.spec.source.kustomize.images}'   # dev pins
+kubectl -n argocd logs deploy/argocd-image-updater            # dev: ECR activity
+kubectl -n argocd get cronjob argocd-ecr-token               # registry token refresh (last run)
 kubectl -n argocd port-forward svc/argocd-server 8080:80      # UI on http://localhost:8080
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 ```

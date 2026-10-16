@@ -85,7 +85,7 @@ Push images to ECR (manual, axoview)
     +---- axoview-frontend:<branch>-<sha>  (immutable)
     |
     v
-Argo CD Image Updater (dev cluster) commits the tags to overlays/dev
+Argo CD Image Updater (dev cluster) sets the tags on the dev Application
     |
     v
 Argo CD dev sync -> API rollout -> in-cluster smoke test -> frontend to S3 + CloudFront

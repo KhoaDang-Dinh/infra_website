@@ -1,23 +1,30 @@
 name: Promote dev to prod
 
 # Opens a pull request to main that pins deploy/k8s/overlays/prod to exactly the
-# images dev is running (a master-<sha> release, see promote-to-prod.sh).
-# Merging it is the production approval; Argo CD in the prod cluster then syncs
-# it, smoke-tests the API in-cluster and publishes the frontend.
+# images dev is running, read from the dev cluster's Argo CD Application (a
+# settled master-<sha> release, see promote-to-prod.sh). Merging it is the
+# production approval: the merge publishes the prod deploy bundle, and Argo CD
+# in the prod cluster syncs it, smoke-tests the API in-cluster and publishes the
+# frontend.
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: promote-prod
   cancel-in-progress: false
 
 jobs:
-  promote:
-    runs-on: ubuntu-latest
+  # The self-hosted runner's instance profile can read the bootstrap contract;
+  # the promote job then signs in to the dev cluster with GitHub OIDC.
+  discover:
+    runs-on: self-hosted
+    outputs:
+      deploy_role: ${{ steps.role.outputs.arn }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
     steps:
       - name: Require main
         if: ${{ github.ref != 'refs/heads/main' }}
@@ -25,16 +32,55 @@ jobs:
           echo "::error::Run Promote dev to prod from main (it opens a PR against main)."
           exit 1
 
+      - name: Discover the dev deployer role from SSM
+        id: role
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARN="$(aws ssm get-parameter --region "$AWS_REGION" --name /axoview/bootstrap/deployer_dev_role_arn \
+            --query Parameter.Value --output text)"
+          echo "arn=$ARN" >> "$GITHUB_OUTPUT"
+
+  promote:
+    needs: discover
+    runs-on: ubuntu-latest
+    # The dev deployer role trusts jobs in the dev environment; this job only
+    # reads the dev Application.
+    environment: dev
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
+      - name: Configure AWS credentials (dev deployer role)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ needs.discover.outputs.deploy_role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load dev deployment contract
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: dev
+          component: full
+
+      - name: Read what dev runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION" >/dev/null
+          kubectl -n argocd get application axoview -o json > "$RUNNER_TEMP/dev-app.json"
+
       - name: Pin prod to dev's release
         id: promote
-        run: |
-          git fetch -q origin dev
-          .github/scripts/promote-to-prod.sh origin/dev
+        run: .github/scripts/promote-to-prod.sh "$RUNNER_TEMP/dev-app.json"
 
       - name: Open the promotion pull request
         if: ${{ steps.promote.outputs.changed == 'true' }}
@@ -61,7 +107,9 @@ jobs:
           fi
           BODY="Pins prod to axoview master \`$SHA\`, the release dev is running (images \`master-$SHA\` in ECR).
 
-          Merging deploys it: Argo CD in the prod cluster syncs the overlay, runs the in-cluster API smoke test, then publishes the frontend.
+          Dev's Argo CD reported this release Synced and Healthy, with its in-cluster smoke test passed, when this PR was opened.
+
+          Merging deploys it: the merge publishes the prod deploy bundle, and Argo CD in the prod cluster syncs it, runs the in-cluster API smoke test, then publishes the frontend.
           Roll back by reverting this PR."
           if ! gh pr create --base main --head "$BRANCH" --title "deploy(prod): promote axoview master-${SHA:0:12}" --body "$BODY"; then
             echo "::warning::Could not open the PR (allow GitHub Actions to create pull requests under Settings > Actions > General, or open it yourself): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH"

@@ -45,6 +45,7 @@ runs:
               artifact_bucket
               ecr_repository
               ecr_frontend_repository
+              ecr_deploy_repository
               eks_cluster_name
               frontend_bucket
               cloudfront_distribution_id
@@ -81,6 +82,7 @@ runs:
             artifact_bucket) echo ARTIFACT_BUCKET ;;
             ecr_repository) echo ECR_REPOSITORY ;;
             ecr_frontend_repository) echo ECR_FRONTEND_REPOSITORY ;;
+            ecr_deploy_repository) echo ECR_DEPLOY_REPOSITORY ;;
             eks_cluster_name) echo EKS_CLUSTER_NAME ;;
             frontend_bucket) echo FRONTEND_BUCKET ;;
             cloudfront_distribution_id) echo CLOUDFRONT_DISTRIBUTION_ID ;;

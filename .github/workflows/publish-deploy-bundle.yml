@@ -1,0 +1,69 @@
+name: Publish deploy bundle
+
+# What Argo CD deploys lives in ECR, not Git: each push that changes
+# deploy/k8s republishes the environment's bundle (base + its overlay) as an
+# OCI artifact, and that cluster's Argo CD picks it up within a few minutes.
+#   dev  branch -> axoview-deploy:dev
+#   main branch -> axoview-deploy:prod (only once overlays/prod is pinned by a
+#                  Promote dev to prod PR; merging that PR is what deploys prod)
+# Apply infrastructure publishes too, so a rebuilt environment always has one.
+on:
+  push:
+    branches:
+      - dev
+      - main
+    paths:
+      - "deploy/k8s/**"
+      - ".github/scripts/publish-deploy-bundle.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-bundle-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: self-hosted
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - name: Map branch to environment
+        id: env
+        shell: bash
+        run: |
+          case "$GITHUB_REF_NAME" in
+            dev) echo "name=dev" >> "$GITHUB_OUTPUT"; echo "role_key=terraform_dev_role_arn" >> "$GITHUB_OUTPUT" ;;
+            main) echo "name=prod" >> "$GITHUB_OUTPUT"; echo "role_key=terraform_prod_role_arn" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Deploy bundles are published from dev or main only."; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
+
+      # Runs with the EC2 instance profile, before any OIDC role is assumed.
+      - name: Discover the Terraform role from SSM
+        id: role
+        shell: bash
+        env:
+          ROLE_KEY: ${{ steps.env.outputs.role_key }}
+        run: |
+          set -euo pipefail
+          ARN="$(aws ssm get-parameter --region "$AWS_REGION" --name "/axoview/bootstrap/$ROLE_KEY" \
+            --query Parameter.Value --output text)"
+          echo "arn=$ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ steps.role.outputs.arn }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Publish the bundle
+        run: bash .github/scripts/publish-deploy-bundle.sh "${{ steps.env.outputs.name }}"

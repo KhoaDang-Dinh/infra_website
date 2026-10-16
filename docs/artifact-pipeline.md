@@ -47,6 +47,10 @@ Only the dev cluster's Argo CD Image Updater (Pod Identity role
 images. Prod never looks for new images; it runs what `deploy/k8s/overlays/prod`
 pins.
 
+The deploy manifests travel the same way: CI publishes `deploy/k8s` to the
+`axoview-deploy` repository and each cluster's Argo CD pulls it with a short-lived
+token ([gitops.md](gitops.md)).
+
 ## Releasing
 
 See [runbook.md, steps 5 and 6](runbook.md#5-release-axoview-to-dev).

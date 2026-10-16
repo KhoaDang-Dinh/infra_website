@@ -23,9 +23,9 @@ output "ecr_frontend_repository_url" {
   value       = aws_ecr_repository.frontend.repository_url
 }
 
-output "gitops_secret_names" {
-  description = "Secrets Manager secrets to put the Argo CD deploy keys into (docs/gitops.md)."
-  value       = { for k, v in aws_secretsmanager_secret.gitops : k => v.name }
+output "ecr_deploy_repository_url" {
+  description = "ECR repository holding the deploy bundles Argo CD syncs (tags dev, prod, <env>-<sha>)."
+  value       = aws_ecr_repository.deploy.repository_url
 }
 
 output "image_publisher_role_arn" {

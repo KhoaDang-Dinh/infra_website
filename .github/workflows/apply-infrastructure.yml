@@ -235,6 +235,14 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
 
+      # The bundle Argo CD deploys (deploy/k8s for this target, OCI in ECR), so
+      # a new or rebuilt environment has one before the argocd job runs.
+      - name: Publish deploy bundle
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: bash .github/scripts/publish-deploy-bundle.sh "$TARGET"
+
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
       - name: Save applied Terraform config to S3
@@ -294,8 +302,8 @@ jobs:
         env:
           ENV_NAME: ${{ inputs.target }}
           GIT_BRANCH: ${{ github.ref_name }}
-        # Deploy keys come from Secrets Manager (axoview/gitops/*), read with
-        # the deployer role; no GitHub secrets.
+        # No keys: Argo CD pulls its bundle from ECR with a token minted in the
+        # cluster through Pod Identity, and Image Updater writes to Argo CD.
         run: .github/scripts/argocd-bootstrap.sh
 
       - name: Show Argo CD state

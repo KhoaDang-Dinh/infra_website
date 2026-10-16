@@ -1,34 +1,55 @@
 #!/usr/bin/env bash
 # Copy the release dev is running into the prod overlay.
 #
-#   promote-to-prod.sh [dev-ref]      (default origin/dev)
+#   kubectl -n argocd get application axoview -o json > dev-app.json   (dev cluster)
+#   promote-to-prod.sh dev-app.json
 #
-# Reads the images Argo CD Image Updater pinned in deploy/k8s/overlays/dev on
-# the dev branch and writes the same pins to deploy/k8s/overlays/prod in the
-# current checkout (main). Refuses anything but one master-<sha> release (both
-# images from the same Axoview master commit): prod only runs code that went
-# through master and has already been deployed to dev.
+# Reads the images Argo CD Image Updater pinned on the dev Application
+# (spec.source.kustomize.images) and writes the same pins to
+# deploy/k8s/overlays/prod in the current checkout (main). Refuses unless
+#   - dev's Application is Synced and Healthy and its last sync, which includes
+#     the PostSync smoke test, succeeded for the revision it is on, and
+#   - both images are one master-<sha> release (same Axoview master commit):
+#     prod only runs code that went through master and already works in dev.
 #
 # Prints the release SHA on stdout; GITHUB_OUTPUT gets sha=<sha> and
 # changed=true|false.
 set -euo pipefail
 
-DEV_REF="${1:-origin/dev}"
+APP_JSON="${1:?usage: promote-to-prod.sh <dev-application.json>}"
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user pyyaml
 
-dev_overlay="$(git -C "$ROOT" show "$DEV_REF:deploy/k8s/overlays/dev/kustomization.yaml")"
-read -r api_repo api_tag frontend_repo frontend_tag < <(python3 -c '
-import sys, yaml
-images = {i["name"]: i for i in (yaml.safe_load(sys.stdin).get("images") or [])}
-def ref(name):
-    i = images.get(name) or {}
-    return i.get("newName", "-"), i.get("newTag", "-")
-print(*ref("axoview-api"), *ref("axoview-frontend"))
-' <<<"$dev_overlay")
+read -r state api_repo api_tag frontend_repo frontend_tag < <(python3 - "$APP_JSON" <<'PY'
+import json, sys
+app = json.load(open(sys.argv[1]))
+st = app.get("status") or {}
+sync, health = (st.get("sync") or {}), (st.get("health") or {})
+op = st.get("operationState") or {}
+ok = (sync.get("status") == "Synced" and health.get("status") == "Healthy"
+      and op.get("phase") == "Succeeded"
+      and (op.get("syncResult") or {}).get("revision") == sync.get("revision"))
+state = "ok" if ok else f"{sync.get('status','-')}/{health.get('status','-')}/{op.get('phase','-')}"
 
+# Image Updater writes entries like "axoview-api=<registry>/<repo>:<tag>".
+pins = {}
+for entry in ((app.get("spec") or {}).get("source") or {}).get("kustomize", {}).get("images") or []:
+    name, _, ref = entry.partition("=")
+    if ref:
+        pins[name] = ref
+def split(ref):
+    slash = ref.rfind("/")
+    colon = ref.rfind(":")
+    return (ref[:colon], ref[colon + 1:]) if colon > slash else (ref or "-", "-")
+print(state, *split(pins.get("axoview-api", "")), *split(pins.get("axoview-frontend", "")))
+PY
+)
+
+if [ "$state" != ok ]; then
+  echo "::error::dev is not settled (sync/health/last sync: $state). Promote only once dev is Synced, Healthy and its last sync, including the smoke test, succeeded."
+  exit 1
+fi
 if [ "$api_tag" = "-" ] || [ "$frontend_tag" = "-" ]; then
-  echo "::error::dev is not pinned to a release yet (no images in $DEV_REF:deploy/k8s/overlays/dev). Push images from Axoview and let Image Updater deploy them to dev first."
+  echo "::error::The dev Application has no image pins yet. Push images from Axoview and let Image Updater deploy them to dev first."
   exit 1
 fi
 if [[ ! "$api_tag" =~ ^master-[0-9a-f]{40}$ ]] || [ "$api_tag" != "$frontend_tag" ]; then

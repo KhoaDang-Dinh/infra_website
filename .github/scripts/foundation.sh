@@ -293,7 +293,7 @@ bootstrap_destroy() {
   local artifact_bucket state_bucket ecr_repositories policy_arn
   artifact_bucket="$(name_of aws_s3_bucket.artifacts bucket)"
   state_bucket="$(name_of aws_s3_bucket.terraform_state bucket)"
-  ecr_repositories="$(name_of aws_ecr_repository.backend name) $(name_of aws_ecr_repository.frontend name)"
+  ecr_repositories="$(name_of aws_ecr_repository.backend name) $(name_of aws_ecr_repository.frontend name) $(name_of aws_ecr_repository.deploy name)"
   policy_arn="$(name_of aws_iam_policy.runner_discovery arn)"
 
   envs_must_be_empty "$state_bucket"
