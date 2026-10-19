@@ -26,7 +26,7 @@ Important:
 - `AWS_REGION` is the AWS deployment region.
 - `ROOT_DOMAIN` is the DNS domain that Route 53 will manage.
 - `DEV_ALLOWED_IPV4_CIDRS_JSON` contains the public egress CIDR(s) of the **user/browser that needs to open the dev site**.
-- `ACCESS_CONTROL_MODE` (optional, dev only): `ON` (default) enforces that allowlist with a CloudFront WAF; `OFF` removes the WAF, so dev is public and the allowlist is not required.
+- `ACCESS_CONTROL_MODE` (optional, dev only): `ON` (default) enforces that allowlist with a CloudFront WAF; `OFF` keeps the WAF attached but allows everyone, so dev is public and the allowlist is not required.
 - Do **not** substitute the EC2 runner's public IP unless the runner itself is intentionally the dev viewer.
 
 ### Terraform inputs and what is saved in S3

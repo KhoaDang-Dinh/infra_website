@@ -29,7 +29,7 @@ variable "kubernetes_version" {
 }
 
 variable "access_control_mode" {
-  description = "ON: only dev_allowed_ipv4_cidrs reach dev CloudFront (WAF allowlist). OFF: no WAF, dev is public."
+  description = "ON: only dev_allowed_ipv4_cidrs reach dev CloudFront (WAF allowlist). OFF: the WAF allows everyone, dev is public."
   type        = string
   default     = "ON"
 
