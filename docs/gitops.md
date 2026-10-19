@@ -82,7 +82,7 @@ run Apply infrastructure for prod once.
 Apply infrastructure installs an Argo CD-managed `axoview-observability` Application
 in both clusters. It runs kube-prometheus-stack (Prometheus, Grafana, kube-state-metrics
 and node exporter) in the `monitoring` namespace. The Grafana dashboard includes a
-**Running container images** table from `kube_pod_container_info`, with each pod,
+**Pod container images** table from `kube_pod_container_info`, with each pod,
 container, image, image digest and node. Prometheus keeps 24 hours of metrics in
 ephemeral storage; rebuilding or restarting Prometheus resets that history.
 
@@ -103,7 +103,7 @@ password from the cluster Secret:
 kubectl -n monitoring get secret axoview-observability-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
 
-The dashboard shows the images currently reported by kube-state-metrics. To check the
+The dashboard shows the container images currently reported by kube-state-metrics. To check the
 image strings directly from kubectl:
 
 ```bash
