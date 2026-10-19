@@ -230,8 +230,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         properties = {
           title         = "Axoview and Argo CD container logs", view = "table"
           region        = var.aws_region
-          logGroupNames = ["/aws/containerinsights/${aws_eks_cluster.this.name}/application"]
-          query         = "fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
+          query = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
         }
       }
     ]
