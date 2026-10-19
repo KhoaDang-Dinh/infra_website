@@ -80,8 +80,8 @@ run Apply infrastructure for prod once.
 ## Cluster observability
 
 Each EKS environment sends container logs and Container Insights metrics to
-CloudWatch. Terraform creates a separate CloudWatch dashboard and application
-log group for each cluster:
+CloudWatch. Terraform creates a separate CloudWatch dashboard for each cluster. The CloudWatch
+Observability add-on sends each cluster's logs to its own application log group:
 
 | Environment | CloudWatch dashboard | Application log group |
 |---|---|---|
