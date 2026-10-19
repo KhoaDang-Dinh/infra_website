@@ -17,6 +17,8 @@
 #      watches ECR for new Axoview release images (dev-<sha> / master-<sha>) and
 #      sets them on the dev Application itself (write-back method `argocd`), so
 #      it needs no Git access. Prod never updates itself.
+#   5. Cluster observability (Prometheus and Grafana, installed by Argo CD in
+#      both environments; private Grafana ClusterIP, no persistent volumes).
 #   6. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
 #      path overlays/<env> (published by publish-deploy-bundle.sh). Prod's is
 #      created once overlays/prod is pinned, so it never deploys placeholders.
