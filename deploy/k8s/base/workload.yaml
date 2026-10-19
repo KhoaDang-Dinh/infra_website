@@ -54,8 +54,10 @@ spec:
               value: production
             - name: BACKEND_PORT
               value: "3001"
-            - name: ENABLE_SERVER_STORAGE
-              value: "false"
+            # Sign-in and server storage (AUTH_MODE, ENABLE_SERVER_STORAGE,
+            # STORAGE_ADAPTER) come from axoview-runtime-config, set per
+            # environment by argocd-bootstrap.sh. Do not set them here: env
+            # entries override envFrom.
           readinessProbe:
             httpGet:
               path: /healthz
