@@ -84,7 +84,7 @@ in both clusters. It runs Prometheus, Grafana, Loki, Alloy, kube-state-metrics a
 application sync/health metrics, recent Axoview/Argo CD logs from Loki, and a table
 from `kube_pod_container_info` with pod, container, image, image ID and node.
 Prometheus and Loki each keep 24 hours in ephemeral storage; restarting either loses
-its history. This is a demo setup, not durable log retention.
+its history. This is a demo setup, not durable log retention. The CloudWatch Observability add-on keeps AWS-native metrics, while its duplicate container-log collection is disabled.
 
 Grafana has a private ClusterIP service and no ingress or load balancer. The admin
 password is generated per cluster and stored in a Kubernetes Secret. To view the
