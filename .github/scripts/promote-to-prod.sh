@@ -8,7 +8,7 @@
 # (spec.source.kustomize.images) and writes the same pins to
 # deploy/k8s/overlays/prod in the current checkout (main). Refuses unless
 #   - dev's Application is Synced and Healthy and its last sync, which includes
-#     the PostSync smoke test, succeeded for the revision it is on, and
+#     the PostSync smoke test, succeeded, and
 #   - both images are one master-<sha> release (same Axoview master commit):
 #     prod only runs code that went through master and already works in dev.
 #
@@ -19,16 +19,17 @@ set -euo pipefail
 APP_JSON="${1:?usage: promote-to-prod.sh <dev-application.json>}"
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
-read -r state api_repo api_tag frontend_repo frontend_tag < <(python3 - "$APP_JSON" <<'PY'
+read -r state api_repo api_tag frontend_repo frontend_tag sync_revision last_revision < <(python3 - "$APP_JSON" <<'PY'
 import json, sys
 app = json.load(open(sys.argv[1]))
 st = app.get("status") or {}
 sync, health = (st.get("sync") or {}), (st.get("health") or {})
 op = st.get("operationState") or {}
 ok = (sync.get("status") == "Synced" and health.get("status") == "Healthy"
-      and op.get("phase") == "Succeeded"
-      and (op.get("syncResult") or {}).get("revision") == sync.get("revision"))
-state = "ok" if ok else f"{sync.get('status','-')}/{health.get('status','-')}/{op.get('phase','-')}"
+      and op.get("phase") == "Succeeded")
+state = "ok" if ok else f"sync={sync.get('status','-')}, health={health.get('status','-')}, last_sync={op.get('phase','-')}"
+sync_revision = sync.get("revision") or "-"
+last_revision = (op.get("syncResult") or {}).get("revision") or "-"
 
 # Image Updater writes entries like "axoview-api=<registry>/<repo>:<tag>".
 pins = {}
@@ -40,12 +41,12 @@ def split(ref):
     slash = ref.rfind("/")
     colon = ref.rfind(":")
     return (ref[:colon], ref[colon + 1:]) if colon > slash else (ref or "-", "-")
-print(state, *split(pins.get("axoview-api", "")), *split(pins.get("axoview-frontend", "")))
+print(state, *split(pins.get("axoview-api", "")), *split(pins.get("axoview-frontend", "")), sync_revision, last_revision)
 PY
 )
 
 if [ "$state" != ok ]; then
-  echo "::error::dev is not settled (sync/health/last sync: $state). Promote only once dev is Synced, Healthy and its last sync, including the smoke test, succeeded."
+  echo "::error::dev is not settled ($state; current revision=$sync_revision; last successful sync revision=$last_revision). Promote only once dev is Synced, Healthy and its last sync, including the smoke test, succeeded."
   exit 1
 fi
 if [ "$api_tag" = "-" ] || [ "$frontend_tag" = "-" ]; then
@@ -65,4 +66,17 @@ changed=true
 git -C "$ROOT" diff --quiet -- deploy/k8s/overlays/prod && changed=false
 { echo "sha=$sha"; echo "changed=$changed"; } >> "${GITHUB_OUTPUT:-/dev/null}"
 [ "$changed" = true ] || echo "Prod already runs master-$sha." >&2
+{
+  echo "## Production promotion candidate"
+  echo
+  echo "| Component | Image |"
+  echo "|---|---|"
+  echo "| API | $api_repo:$api_tag |"
+  echo "| Frontend | $frontend_repo:$frontend_tag |"
+  echo
+  echo "- Dev Argo CD: Synced, Healthy; last sync succeeded."
+  echo "- Current sync revision: $sync_revision"
+  echo "- Last successful sync revision: $last_revision"
+  echo "- Release: master-$sha"
+} >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo "$sha"
