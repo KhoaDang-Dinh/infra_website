@@ -168,6 +168,14 @@ resource "aws_eks_addon" "cloudwatch_observability" {
   cluster_name = aws_eks_cluster.this.name
   addon_name   = "amazon-cloudwatch-observability"
 
+  # Loki/Alloy collect container logs for Grafana; keep CloudWatch Container
+  # Insights metrics but avoid ingesting the same pod logs a second time.
+  configuration_values = jsonencode({
+    containerLogs = {
+      enabled = false
+    }
+  })
+
   pod_identity_association {
     role_arn        = aws_iam_role.cloudwatch_observability.arn
     service_account = "cloudwatch-agent"
