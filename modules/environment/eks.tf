@@ -208,10 +208,12 @@ resource "aws_cloudwatch_dashboard" "observability" {
         properties = {
           title  = "Axoview container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
-          metrics = [{
+          # Each entry in metrics is an array, even one holding only an
+          # expression; a bare object fails PutDashboard ("Should be array").
+          metrics = [[{
             expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"axoview\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
             id         = "e1", label = "Axoview restarts"
-          }]
+          }]]
         }
       },
       {
@@ -219,10 +221,12 @@ resource "aws_cloudwatch_dashboard" "observability" {
         properties = {
           title  = "Argo CD container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
-          metrics = [{
+          # Each entry in metrics is an array, even one holding only an
+          # expression; a bare object fails PutDashboard ("Should be array").
+          metrics = [[{
             expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"argocd\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
             id         = "e1", label = "Argo CD restarts"
-          }]
+          }]]
         }
       },
       {
