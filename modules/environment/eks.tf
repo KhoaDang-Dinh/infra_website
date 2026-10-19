@@ -179,3 +179,61 @@ resource "aws_eks_addon" "cloudwatch_observability" {
     aws_iam_role_policy_attachment.xray_write,
   ]
 }
+
+# Each environment module instance owns its own dashboard and log group. The
+# cluster-specific name keeps dev and prod views separate even in one account.
+resource "aws_cloudwatch_dashboard" "observability" {
+  dashboard_name = "${aws_eks_cluster.this.name}-observability"
+
+  dashboard_body = jsonencode({
+    widgets = [
+      {
+        type = "metric", x = 0, y = 0, width = 12, height = 6
+        properties = {
+          title   = "Node CPU utilization", view = "timeSeries"
+          region  = var.aws_region, period = 300
+          metrics = [["ContainerInsights", "node_cpu_utilization", "ClusterName", aws_eks_cluster.this.name]]
+        }
+      },
+      {
+        type = "metric", x = 12, y = 0, width = 12, height = 6
+        properties = {
+          title   = "Node memory utilization", view = "timeSeries"
+          region  = var.aws_region, period = 300
+          metrics = [["ContainerInsights", "node_memory_utilization", "ClusterName", aws_eks_cluster.this.name]]
+        }
+      },
+      {
+        type = "metric", x = 0, y = 6, width = 12, height = 6
+        properties = {
+          title  = "Axoview container restarts", view = "timeSeries"
+          region = var.aws_region, period = 300
+          metrics = [{
+            expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"axoview\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
+            id         = "e1", label = "Axoview restarts"
+          }]
+        }
+      },
+      {
+        type = "metric", x = 12, y = 6, width = 12, height = 6
+        properties = {
+          title  = "Argo CD container restarts", view = "timeSeries"
+          region = var.aws_region, period = 300
+          metrics = [{
+            expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"argocd\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
+            id         = "e1", label = "Argo CD restarts"
+          }]
+        }
+      },
+      {
+        type = "log", x = 0, y = 12, width = 24, height = 10
+        properties = {
+          title         = "Axoview and Argo CD container logs", view = "table"
+          region        = var.aws_region
+          logGroupNames = ["/aws/containerinsights/${aws_eks_cluster.this.name}/application"]
+          query         = "fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
+        }
+      }
+    ]
+  })
+}
