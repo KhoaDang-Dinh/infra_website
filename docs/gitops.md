@@ -100,8 +100,7 @@ Open [http://localhost:3000](http://localhost:3000), sign in as `admin`, and get
 password from the cluster Secret:
 
 ```bash
-kubectl -n monitoring get secret axoview-observability-grafana \\
-  -o jsonpath='{.data.admin-password}' | base64 -d; echo
+kubectl -n monitoring get secret axoview-observability-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
 
 The dashboard shows the images currently reported by kube-state-metrics. To check the
