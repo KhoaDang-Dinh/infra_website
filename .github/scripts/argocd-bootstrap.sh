@@ -33,7 +33,11 @@
 #   ENV_NAME, AWS_REGION, ECR_REPOSITORY, ECR_FRONTEND_REPOSITORY,
 #   ECR_DEPLOY_REPOSITORY, PUBLIC_BASE_URL, DATA_BUCKET, DYNAMODB_TABLE,
 #   COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_ISSUER, FRONTEND_BUCKET,
-#   CLOUDFRONT_DISTRIBUTION_ID
+#   CLOUDFRONT_DISTRIBUTION_ID; COGNITO_DOMAIN while ACCOUNTS is on.
+#   ACCOUNTS (optional): on = Cognito sign-in and cloud workspaces (the API runs
+#   with AUTH_MODE=cognito and S3/DynamoDB storage); off = no sign-in, no server
+#   storage. Default: on for dev, off for prod until prod runs an Axoview build
+#   that has Cognito support (older builds reject AUTH_MODE=cognito).
 set -euo pipefail
 
 ARGOCD_CHART_VERSION="10.10.5"          # Argo CD v3.5.5
@@ -53,6 +57,27 @@ for name in "${required[@]}"; do
   [ -n "${!name:-}" ] || { echo "::error::argocd-bootstrap.sh: $name is not set."; exit 1; }
 done
 case "$ENV_NAME" in dev|prod) ;; *) echo "::error::Unknown environment '$ENV_NAME'."; exit 1 ;; esac
+
+if [ -z "${ACCOUNTS:-}" ]; then
+  if [ "$ENV_NAME" = dev ]; then ACCOUNTS=on; else ACCOUNTS=off; fi
+fi
+case "$(tr '[:upper:]' '[:lower:]' <<<"$ACCOUNTS")" in
+  on|true) ACCOUNTS=on ;;
+  off|false) ACCOUNTS=off ;;
+  *) echo "::error::ACCOUNTS must be on or off. Got: $ACCOUNTS"; exit 1 ;;
+esac
+if [ "$ACCOUNTS" = on ]; then
+  [ -n "${COGNITO_DOMAIN:-}" ] || { echo "::error::argocd-bootstrap.sh: COGNITO_DOMAIN is not set (needed while ACCOUNTS is on)."; exit 1; }
+  ACCOUNT_SETTINGS=(
+    --from-literal=AUTH_MODE=cognito
+    --from-literal=COGNITO_DOMAIN="$COGNITO_DOMAIN"
+    --from-literal=ENABLE_SERVER_STORAGE=true
+    --from-literal=STORAGE_ADAPTER=aws
+  )
+else
+  ACCOUNT_SETTINGS=()
+fi
+echo "Accounts (Cognito sign-in, cloud workspaces) in $ENV_NAME: $ACCOUNTS"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
@@ -125,6 +150,8 @@ if apply_configmap_if_changed axoview-runtime-config "$(kubectl -n "$APP_NS" cre
     --from-literal=COGNITO_USER_POOL_ID="$COGNITO_USER_POOL_ID" \
     --from-literal=COGNITO_CLIENT_ID="$COGNITO_CLIENT_ID" \
     --from-literal=COGNITO_ISSUER="$COGNITO_ISSUER" \
+    --from-literal=AWS_REGION="$AWS_REGION" \
+    ${ACCOUNT_SETTINGS[@]+"${ACCOUNT_SETTINGS[@]}"} \
     --dry-run=client -o json)"; then
   RUNTIME_CHANGED=true
 fi

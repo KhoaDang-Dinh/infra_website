@@ -10,6 +10,7 @@ locals {
     cognito_user_pool_id       = aws_cognito_user_pool.this.id
     cognito_client_id          = aws_cognito_user_pool_client.spa.id
     cognito_issuer             = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
+    cognito_domain             = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
   }
 }
 
