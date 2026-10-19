@@ -228,9 +228,9 @@ resource "aws_cloudwatch_dashboard" "observability" {
       {
         type = "log", x = 0, y = 12, width = 24, height = 10
         properties = {
-          title         = "Axoview and Argo CD container logs", view = "table"
-          region        = var.aws_region
-          query         = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
+          title  = "Axoview and Argo CD container logs", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
         }
       }
     ]
