@@ -77,6 +77,39 @@ Prod's Application is only created once `overlays/prod` is pinned to a master
 release, so prod never deploys placeholders. After merging the first promotion PR,
 run Apply infrastructure for prod once.
 
+## Cluster observability
+
+Apply infrastructure installs an Argo CD-managed `axoview-observability` Application
+in both clusters. It runs kube-prometheus-stack (Prometheus, Grafana, kube-state-metrics
+and node exporter) in the `monitoring` namespace. The Grafana dashboard includes a
+**Pod container images** table from `kube_pod_container_info`, with each pod,
+container, image, image digest and node. Prometheus keeps 24 hours of metrics in
+ephemeral storage; rebuilding or restarting Prometheus resets that history.
+
+Grafana has a private ClusterIP service and no ingress or load balancer. The admin
+password is generated per cluster and stored in a Kubernetes Secret. To view the
+dashboard, connect to the intended cluster and run:
+
+```bash
+kubectl -n argocd get applications.argoproj.io axoview-observability
+kubectl -n monitoring get pods
+kubectl -n monitoring port-forward svc/axoview-observability-grafana 3000:80
+```
+
+Open [http://localhost:3000](http://localhost:3000), sign in as `admin`, and get the
+password from the cluster Secret:
+
+```bash
+kubectl -n monitoring get secret axoview-observability-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+The dashboard shows the container images currently reported by kube-state-metrics. To check the
+image strings directly from kubectl:
+
+```bash
+kubectl get pods -A -o custom-columns='NAMESPACE:.metadata.namespace,POD:.metadata.name,CONTAINERS:.spec.containers[*].name,IMAGES:.spec.containers[*].image'
+```
+
 ## Destroy safety
 
 Argo CD can block `terraform destroy` in three ways; all are designed out:
