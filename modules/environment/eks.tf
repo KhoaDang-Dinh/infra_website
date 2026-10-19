@@ -164,17 +164,14 @@ resource "aws_iam_role_policy_attachment" "xray_write" {
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
 }
 
+resource "aws_cloudwatch_log_group" "application" {
+  name              = "/aws/containerinsights/${aws_eks_cluster.this.name}/application"
+  retention_in_days = 7
+}
+
 resource "aws_eks_addon" "cloudwatch_observability" {
   cluster_name = aws_eks_cluster.this.name
   addon_name   = "amazon-cloudwatch-observability"
-
-  # Loki/Alloy collect container logs for Grafana; keep CloudWatch Container
-  # Insights metrics but avoid ingesting the same pod logs a second time.
-  configuration_values = jsonencode({
-    containerLogs = {
-      enabled = false
-    }
-  })
 
   pod_identity_association {
     role_arn        = aws_iam_role.cloudwatch_observability.arn
@@ -183,7 +180,66 @@ resource "aws_eks_addon" "cloudwatch_observability" {
 
   depends_on = [
     aws_eks_addon.pod_identity,
+    aws_cloudwatch_log_group.application,
     aws_iam_role_policy_attachment.cloudwatch_agent,
     aws_iam_role_policy_attachment.xray_write,
   ]
+}
+
+# Each environment module instance owns its own dashboard and log group. The
+# cluster-specific name keeps dev and prod views separate even in one account.
+resource "aws_cloudwatch_dashboard" "observability" {
+  dashboard_name = "${aws_eks_cluster.this.name}-observability"
+
+  dashboard_body = jsonencode({
+    widgets = [
+      {
+        type = "metric", x = 0, y = 0, width = 12, height = 6
+        properties = {
+          title = "Node CPU utilization", view = "timeSeries"
+          region = var.aws_region, period = 300
+          metrics = [["ContainerInsights", "node_cpu_utilization", "ClusterName", aws_eks_cluster.this.name]]
+        }
+      },
+      {
+        type = "metric", x = 12, y = 0, width = 12, height = 6
+        properties = {
+          title = "Node memory utilization", view = "timeSeries"
+          region = var.aws_region, period = 300
+          metrics = [["ContainerInsights", "node_memory_utilization", "ClusterName", aws_eks_cluster.this.name]]
+        }
+      },
+      {
+        type = "metric", x = 0, y = 6, width = 12, height = 6
+        properties = {
+          title = "Axoview container restarts", view = "timeSeries"
+          region = var.aws_region, period = 300
+          metrics = [[{
+            expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"axoview\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
+            id = "e1", label = "Axoview restarts"
+          }]]
+        }
+      },
+      {
+        type = "metric", x = 12, y = 6, width = 12, height = 6
+        properties = {
+          title = "Argo CD container restarts", view = "timeSeries"
+          region = var.aws_region, period = 300
+          metrics = [[{
+            expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"argocd\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
+            id = "e1", label = "Argo CD restarts"
+          }]]
+        }
+      },
+      {
+        type = "log", x = 0, y = 12, width = 24, height = 10
+        properties = {
+          title = "Axoview and Argo CD container logs", view = "table"
+          region = var.aws_region
+          logGroupNames = [aws_cloudwatch_log_group.application.name]
+          query = ${query}
+        }
+      }
+    ]
+  })
 }
