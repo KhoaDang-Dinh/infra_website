@@ -17,8 +17,8 @@
 #      watches ECR for new Axoview release images (dev-<sha> / master-<sha>) and
 #      sets them on the dev Application itself (write-back method `argocd`), so
 #      it needs no Git access. Prod never updates itself.
-#   5. Cluster observability (Prometheus and Grafana, installed by Argo CD in
-#      both environments; private Grafana ClusterIP, no persistent volumes).
+#   5. Cluster observability (Prometheus, Grafana, Loki and Alloy, installed by
+#      Argo CD in both environments; private Grafana, ephemeral demo retention).
 #   6. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
 #      path overlays/<env> (published by publish-deploy-bundle.sh). Prod's is
 #      created once overlays/prod is pinned, so it never deploys placeholders.
@@ -380,23 +380,192 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+          additionalDataSources:
+            - name: Loki
+              type: loki
+              access: proxy
+              uid: loki
+              url: http://axoview-loki-gateway.monitoring.svc.cluster.local
           dashboards:
             default:
               axoview-cluster:
                 json: |
                   {
                     "uid": "axoview-cluster",
-                    "title": "Axoview cluster",
+                    "title": "Axoview operations",
                     "schemaVersion": 39,
                     "version": 1,
                     "refresh": "30s",
                     "panels": [
                       {
                         "id": 1,
+                        "title": "Pods not ready",
+                        "type": "stat",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "h": 5,
+                          "w": 6,
+                          "x": 0,
+                          "y": 0
+                        },
+                        "targets": [
+                          {
+                            "expr": "sum(kube_pod_status_ready{condition=\"false\"})",
+                            "instant": true,
+                            "refId": "A"
+                          }
+                        ],
+                        "options": {
+                          "reduceOptions": {
+                            "calcs": [
+                              "lastNotNull"
+                            ],
+                            "fields": "",
+                            "values": false
+                          },
+                          "orientation": "auto",
+                          "textMode": "auto",
+                          "colorMode": "value"
+                        }
+                      },
+                      {
+                        "id": 2,
+                        "title": "Container restarts (15m)",
+                        "type": "stat",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "h": 5,
+                          "w": 6,
+                          "x": 6,
+                          "y": 0
+                        },
+                        "targets": [
+                          {
+                            "expr": "sum(increase(kube_pod_container_status_restarts_total[15m]))",
+                            "instant": true,
+                            "refId": "A"
+                          }
+                        ],
+                        "options": {
+                          "reduceOptions": {
+                            "calcs": [
+                              "lastNotNull"
+                            ],
+                            "fields": "",
+                            "values": false
+                          },
+                          "orientation": "auto",
+                          "textMode": "auto",
+                          "colorMode": "value"
+                        }
+                      },
+                      {
+                        "id": 3,
+                        "title": "Argo CD applications",
+                        "type": "table",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "h": 9,
+                          "w": 12,
+                          "x": 12,
+                          "y": 0
+                        },
+                        "targets": [
+                          {
+                            "expr": "argocd_app_info{namespace=\"argocd\"}",
+                            "format": "table",
+                            "instant": true,
+                            "refId": "A"
+                          }
+                        ],
+                        "options": {
+                          "showHeader": true,
+                          "cellHeight": "sm",
+                          "footer": {
+                            "show": false
+                          }
+                        },
+                        "fieldConfig": {
+                          "defaults": {},
+                          "overrides": [
+                            {
+                              "matcher": {
+                                "id": "byName",
+                                "options": "Time"
+                              },
+                              "properties": [
+                                {
+                                  "id": "custom.hidden",
+                                  "value": true
+                                }
+                              ]
+                            },
+                            {
+                              "matcher": {
+                                "id": "byName",
+                                "options": "Value"
+                              },
+                              "properties": [
+                                {
+                                  "id": "custom.hidden",
+                                  "value": true
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": 4,
+                        "title": "Container logs (Axoview + Argo CD)",
+                        "type": "logs",
+                        "datasource": {
+                          "type": "loki",
+                          "uid": "loki"
+                        },
+                        "gridPos": {
+                          "h": 12,
+                          "w": 24,
+                          "x": 0,
+                          "y": 9
+                        },
+                        "targets": [
+                          {
+                            "expr": "{namespace=~\"axoview|argocd\"}",
+                            "refId": "A",
+                            "maxLines": 1000
+                          }
+                        ],
+                        "options": {
+                          "showTime": true,
+                          "showLabels": true,
+                          "sortOrder": "Descending",
+                          "wrapLogMessage": true
+                        }
+                      },
+                      {
+                        "id": 5,
                         "title": "Pod container images",
                         "type": "table",
-                        "datasource": {"type": "prometheus", "uid": "prometheus"},
-                        "gridPos": {"h": 14, "w": 24, "x": 0, "y": 0},
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "h": 12,
+                          "w": 24,
+                          "x": 0,
+                          "y": 21
+                        },
                         "targets": [
                           {
                             "expr": "kube_pod_container_info",
@@ -408,18 +577,36 @@ spec:
                         "options": {
                           "showHeader": true,
                           "cellHeight": "sm",
-                          "footer": {"show": false}
+                          "footer": {
+                            "show": false
+                          }
                         },
                         "fieldConfig": {
                           "defaults": {},
                           "overrides": [
                             {
-                              "matcher": {"id": "byName", "options": "Time"},
-                              "properties": [{"id": "custom.hidden", "value": true}]
+                              "matcher": {
+                                "id": "byName",
+                                "options": "Time"
+                              },
+                              "properties": [
+                                {
+                                  "id": "custom.hidden",
+                                  "value": true
+                                }
+                              ]
                             },
                             {
-                              "matcher": {"id": "byName", "options": "Value"},
-                              "properties": [{"id": "custom.hidden", "value": true}]
+                              "matcher": {
+                                "id": "byName",
+                                "options": "Value"
+                              },
+                              "properties": [
+                                {
+                                  "id": "custom.hidden",
+                                  "value": true
+                                }
+                              ]
                             }
                           ]
                         }
@@ -431,6 +618,13 @@ spec:
         prometheus:
           prometheusSpec:
             replicas: 1
+            additionalScrapeConfigs:
+              - job_name: argocd
+                scrape_interval: 30s
+                metrics_path: /metrics
+                static_configs:
+                  - targets:
+                      - argocd-metrics.argocd.svc.cluster.local:8082
             retention: 24h
             storageSpec: {}
             resources:
@@ -444,6 +638,173 @@ spec:
           enabled: true
         nodeExporter:
           enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: $OBS_NS
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+EOF
+
+# Loki: a single ephemeral replica with 24-hour retention for this demo.
+LOKI_CHART_VERSION="18.17.1"
+ALLOY_CHART_VERSION="1.13.1"
+kubectl apply -f - <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: axoview-loki
+  namespace: $ARGOCD_NS
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    targetRevision: $LOKI_CHART_VERSION
+    helm:
+      releaseName: axoview-loki
+      values: |
+        fullnameOverride: axoview-loki
+        deploymentMode: Monolithic
+        loki:
+          auth_enabled: false
+          commonConfig:
+            path_prefix: /var/loki
+            replication_factor: 1
+          schemaConfig:
+            configs:
+              - from: "2024-04-01"
+                store: tsdb
+                object_store: filesystem
+                schema: v13
+                index:
+                  prefix: loki_index_
+                  period: 24h
+          storage:
+            type: filesystem
+            filesystem:
+              directory: /var/loki/chunks
+          limits_config:
+            retention_period: 24h
+            allow_structured_metadata: true
+          compactor:
+            working_directory: /var/loki/retention
+            retention_enabled: true
+            delete_request_store: filesystem
+        singleBinary:
+          enabled: true
+          replicas: 1
+          persistence:
+            enabled: false
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        gateway:
+          enabled: true
+          replicas: 1
+        lokiCanary:
+          enabled: false
+        chunksCache:
+          enabled: false
+        resultsCache:
+          enabled: false
+        minio:
+          enabled: false
+        backend:
+          replicas: 0
+        read:
+          replicas: 0
+        write:
+          replicas: 0
+        ingester:
+          replicas: 0
+        querier:
+          replicas: 0
+        queryFrontend:
+          replicas: 0
+        queryScheduler:
+          replicas: 0
+        distributor:
+          replicas: 0
+        compactor:
+          replicas: 0
+        indexGateway:
+          replicas: 0
+        bloomPlanner:
+          replicas: 0
+        bloomBuilder:
+          replicas: 0
+        bloomGateway:
+          replicas: 0
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: $OBS_NS
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: axoview-alloy
+  namespace: $ARGOCD_NS
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: $ALLOY_CHART_VERSION
+    helm:
+      releaseName: axoview-alloy
+      values: |
+        alloy:
+          configMap:
+            content: |
+              discovery.kubernetes "pods" {
+                role = "pod"
+              }
+
+              discovery.relabel "pod_logs" {
+                targets = discovery.kubernetes.pods.targets
+
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  action = "keep"
+                  regex = "axoview|argocd"
+                }
+              }
+
+              loki.source.kubernetes "pods" {
+                targets = discovery.relabel.pod_logs.output
+                forward_to = [loki.write.local.receiver]
+              }
+
+              loki.write "local" {
+                endpoint {
+                  url = "http://axoview-loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+                }
+              }
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+        controller:
+          type: daemonset
+        rbac:
+          create: true
   destination:
     server: https://kubernetes.default.svc
     namespace: $OBS_NS
