@@ -314,9 +314,36 @@ jobs:
         # cluster through Pod Identity, and Image Updater writes to Argo CD.
         run: .github/scripts/argocd-bootstrap.sh
 
-      - name: Show Argo CD state
+      - name: Show Argo CD state and container inventory
         if: ${{ always() }}
         shell: bash
         run: |
           kubectl -n argocd get applications.argoproj.io 2>/dev/null || true
           kubectl -n axoview get deployment,pods 2>/dev/null || true
+
+          {
+            echo "## Running container inventory ($EKS_CLUSTER_NAME)"
+            echo
+            echo "Snapshot of container images reported by the cluster at the end of this apply."
+            echo
+            echo "| Namespace | Pod | Container | Image | Ready | Restarts |"
+            echo "|---|---|---|---|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if kubectl get pods --all-namespaces -o json > "$RUNNER_TEMP/pods.json"; then
+            jq -r '
+              .items[] as $pod
+              | $pod.status.containerStatuses[]?
+              | [
+                  $pod.metadata.namespace,
+                  $pod.metadata.name,
+                  .name,
+                  .image,
+                  (if .ready then "yes" else "no" end),
+                  (.restartCount | tostring)
+                ]
+              | "| " + join(" | ") + " |"
+            ' "$RUNNER_TEMP/pods.json" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| Inventory unavailable | | | | | |" >> "$GITHUB_STEP_SUMMARY"
+          fi
