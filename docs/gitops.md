@@ -98,8 +98,8 @@ application logs at 7 days, run this once for each cluster after its log group
 exists:
 
 ```bash
-aws logs put-retention-policy \\
-  --log-group-name "/aws/containerinsights/<cluster-name>/application" \\
+aws logs put-retention-policy \
+  --log-group-name "/aws/containerinsights/<cluster-name>/application" \
   --retention-in-days 7
 ```
 
