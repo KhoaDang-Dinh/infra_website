@@ -393,7 +393,7 @@ spec:
                     "panels": [
                       {
                         "id": 1,
-                        "title": "Running container images",
+                        "title": "Pod container images",
                         "type": "table",
                         "datasource": {"type": "prometheus", "uid": "prometheus"},
                         "gridPos": {"h": 14, "w": 24, "x": 0, "y": 0},
