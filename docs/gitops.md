@@ -79,32 +79,42 @@ run Apply infrastructure for prod once.
 
 ## Cluster observability
 
-Apply infrastructure installs an Argo CD-managed `axoview-observability` Application
-in both clusters. It runs kube-prometheus-stack (Prometheus, Grafana, kube-state-metrics
-and node exporter) in the `monitoring` namespace. The Grafana dashboard includes a
-**Pod container images** table from `kube_pod_container_info`, with each pod,
-container, image, image digest and node. Prometheus keeps 24 hours of metrics in
-ephemeral storage; rebuilding or restarting Prometheus resets that history.
+Each EKS environment sends container logs and Container Insights metrics to
+CloudWatch. Terraform creates a separate CloudWatch dashboard for each cluster. The CloudWatch
+Observability add-on sends each cluster's logs to its own application log group:
 
-Grafana has a private ClusterIP service and no ingress or load balancer. The admin
-password is generated per cluster and stored in a Kubernetes Secret. To view the
-dashboard, connect to the intended cluster and run:
+| Environment | CloudWatch dashboard | Application log group |
+|---|---|---|
+| dev | <cluster-name>-observability | /aws/containerinsights/<cluster-name>/application |
+| prod | <cluster-name>-observability | /aws/containerinsights/<cluster-name>/application |
 
-```bash
-kubectl -n argocd get applications.argoproj.io axoview-observability
-kubectl -n monitoring get pods
-kubectl -n monitoring port-forward svc/axoview-observability-grafana 3000:80
-```
+The dashboard shows node CPU and memory, Axoview and Argo CD container restart
+metrics, and recent Axoview/Argo CD container logs. Open CloudWatch → Dashboards
+in the AWS account and Region used by that environment's infrastructure
+deployment. Each cluster has its own dashboard.
 
-Open [http://localhost:3000](http://localhost:3000), sign in as `admin`, and get the
-password from the cluster Secret:
+CloudWatch Logs keeps data indefinitely unless a retention period is set. To cap
+application logs at 7 days, run this once for each cluster after its log group
+exists:
 
 ```bash
-kubectl -n monitoring get secret axoview-observability-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+aws logs put-retention-policy \
+  --log-group-name "/aws/containerinsights/<cluster-name>/application" \
+  --retention-in-days 7
 ```
 
-The dashboard shows the container images currently reported by kube-state-metrics. To check the
-image strings directly from kubectl:
+Argo CD application sync and health remain available directly from Argo CD:
+
+```bash
+aws eks update-kubeconfig --name <cluster> --region <region>
+kubectl -n argocd get applications
+kubectl -n argocd get application axoview -o wide
+```
+
+The dashboard covers Argo CD pod health and container logs. Application sync
+and health are not currently exported as CloudWatch metrics.
+
+kubectl can show the exact running image references:
 
 ```bash
 kubectl get pods -A -o custom-columns='NAMESPACE:.metadata.namespace,POD:.metadata.name,CONTAINERS:.spec.containers[*].name,IMAGES:.spec.containers[*].image'
@@ -158,6 +168,5 @@ kubectl -n argocd get application axoview                     # sync / health
 kubectl -n argocd get application axoview -o jsonpath='{.spec.source.kustomize.images}'   # dev pins
 kubectl -n argocd logs deploy/argocd-image-updater            # dev: ECR activity
 kubectl -n argocd get cronjob argocd-ecr-token               # registry token refresh (last run)
-kubectl -n argocd port-forward svc/argocd-server 8080:80      # UI on http://localhost:8080
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 ```

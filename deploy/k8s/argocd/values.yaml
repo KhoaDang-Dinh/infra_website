@@ -4,8 +4,7 @@
 # Kept small for two t3.medium nodes, and free of anything that creates AWS
 # resources outside Terraform: every Service is ClusterIP, nothing asks for a
 # volume, so `terraform destroy` of the cluster and VPC is never blocked by
-# Argo CD. Reach the UI with:
-#   kubectl -n argocd port-forward svc/argocd-server 8080:80
+# Argo CD.
 
 global:
   domain: argocd.local
@@ -18,7 +17,7 @@ notifications:
 
 configs:
   params:
-    # TLS ends at the port-forward; no ingress is ever created.
+    # No ingress is created.
     server.insecure: true
 
 controller:
