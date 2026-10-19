@@ -20,6 +20,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  pull-requests: read
 
 concurrency:
   group: deploy-bundle-${{ github.ref_name }}
@@ -42,6 +43,16 @@ jobs:
           esac
 
       - uses: actions/checkout@v4
+
+      # Only dev, fix/*, hotfix/* and promote/prod-* may reach prod
+      # (.github/scripts/check-main-source.sh). GitHub cannot require the pull
+      # request check on this plan, so prod deploys enforce it here.
+      - name: Check main came from an allowed branch
+        if: steps.env.outputs.name == 'prod'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-main-source.sh commit "$GITHUB_SHA"
 
       - name: Ensure official AWS CLI v2
         shell: bash

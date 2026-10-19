@@ -148,6 +148,18 @@ Merge the same infrastructure into `main` after dev has run it. Promote the whol
 of `dev`, not single files: the `main` workflows, the bootstrap code and the trust
 policies must match what dev ran, or prod runs repeat problems dev already fixed.
 
+Only these branches may be merged into `main`: `dev`, `fix/*` and `hotfix/*` (fixes
+that cannot wait), and `promote/prod-*` (promotion PRs). Features go to `dev` first.
+`.github/scripts/check-main-source.sh` enforces it twice:
+
+- **Main merge guard** fails on a pull request into `main` from any other branch.
+  GitHub cannot make that check required on a free private repository, so it warns
+  but does not block the merge button.
+- **Publish deploy bundle** (on `main`) and **Apply infrastructure** (`target=prod`)
+  check that the head of `main` came from a merged pull request from one of those
+  branches, and stop otherwise (direct pushes included). A wrong merge can land on
+  `main`, but it cannot reach prod until it is reverted.
+
 Before the first prod run, check from `main` that the prod roles accept `main`:
 **Apply infrastructure** (target `prod`) runs **Show OIDC claims and role trust**
 before logging in; it must say `sub matches the trust policy`.
