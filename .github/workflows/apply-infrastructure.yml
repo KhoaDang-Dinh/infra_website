@@ -322,12 +322,12 @@ jobs:
           kubectl -n axoview get deployment,pods 2>/dev/null || true
 
           {
-            echo "## Running container inventory ($EKS_CLUSTER_NAME)"
+            echo "## Container inventory snapshot ($EKS_CLUSTER_NAME)"
             echo
-            echo "Snapshot of container images reported by the cluster at the end of this apply."
+            echo "Cluster-reported container image, state, readiness and restart count at the end of this apply."
             echo
-            echo "| Namespace | Pod | Container | Image | Ready | Restarts |"
-            echo "|---|---|---|---|---:|---:|"
+            echo "| Namespace | Pod | Container | Image | Image digest | State | Ready | Restarts |"
+            echo "|---|---|---|---|---|---|---:|---:|"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if kubectl get pods --all-namespaces -o json > "$RUNNER_TEMP/pods.json"; then
@@ -339,11 +339,13 @@ jobs:
                   $pod.metadata.name,
                   .name,
                   .image,
+                  .imageID,
+                  (.state | keys[0] // "unknown"),
                   (if .ready then "yes" else "no" end),
                   (.restartCount | tostring)
                 ]
               | "| " + join(" | ") + " |"
             ' "$RUNNER_TEMP/pods.json" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "| Inventory unavailable | | | | | |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Inventory unavailable | | | | | | | |" >> "$GITHUB_STEP_SUMMARY"
           fi
