@@ -80,11 +80,11 @@ run Apply infrastructure for prod once.
 ## Cluster observability
 
 Apply infrastructure installs an Argo CD-managed `axoview-observability` Application
-in both clusters. It runs kube-prometheus-stack (Prometheus, Grafana, kube-state-metrics
-and node exporter) in the `monitoring` namespace. The Grafana dashboard includes a
-**Pod container images** table from `kube_pod_container_info`, with each pod,
-container, image, image digest and node. Prometheus keeps 24 hours of metrics in
-ephemeral storage; rebuilding or restarting Prometheus resets that history.
+in both clusters. It runs Prometheus, Grafana, Loki, Alloy, kube-state-metrics and node exporter in the `monitoring` namespace. The **Axoview operations** dashboard shows not-ready pods, container restarts, Argo CD
+application sync/health metrics, recent Axoview/Argo CD logs from Loki, and a table
+from `kube_pod_container_info` with pod, container, image, image ID and node.
+Prometheus and Loki each keep 24 hours in ephemeral storage; restarting either loses
+its history. This is a demo setup, not durable log retention.
 
 Grafana has a private ClusterIP service and no ingress or load balancer. The admin
 password is generated per cluster and stored in a Kubernetes Secret. To view the
