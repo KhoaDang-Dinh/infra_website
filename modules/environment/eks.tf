@@ -219,10 +219,10 @@ resource "aws_cloudwatch_dashboard" "observability" {
         properties = {
           title = "Argo CD container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
-          metrics = [[{
+          metrics = [{
             expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"argocd\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
             id = "e1", label = "Argo CD restarts"
-          }]]
+          }]
         }
       },
       {
