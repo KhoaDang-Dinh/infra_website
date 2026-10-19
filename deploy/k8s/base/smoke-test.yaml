@@ -26,8 +26,13 @@ spec:
       containers:
         - name: healthz
           image: curlimages/curl:8.23.0
-          # Same checks the old port-forward test made: /healthz reports ok,
-          # and server storage stays off until the data layer is enabled.
+          # /healthz reports ok, and /api/config matches the environment's
+          # runtime config (argocd-bootstrap.sh): server storage on or off as
+          # configured, and a Cognito sign-in config whenever AUTH_MODE=cognito.
+          envFrom:
+            - configMapRef:
+                name: axoview-runtime-config
+                optional: true
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -37,9 +42,15 @@ spec:
               }
               get /healthz | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' \
                 || { echo "/healthz did not report ok: true"; exit 1; }
-              get /api/config | grep -Eq '"serverStorage"[[:space:]]*:[[:space:]]*false' \
-                || { echo "/api/config did not report serverStorage: false"; exit 1; }
-              echo "Axoview API smoke test passed."
+              CONFIG="$(get /api/config)"
+              if [ "${ENABLE_SERVER_STORAGE:-false}" = "true" ]; then STORAGE=true; else STORAGE=false; fi
+              echo "$CONFIG" | grep -Eq "\"serverStorage\"[[:space:]]*:[[:space:]]*$STORAGE" \
+                || { echo "/api/config did not report serverStorage: $STORAGE"; echo "$CONFIG"; exit 1; }
+              if [ "${AUTH_MODE:-none}" = "cognito" ]; then
+                echo "$CONFIG" | grep -Eq '"cognito"[[:space:]]*:[[:space:]]*\{' \
+                  || { echo "AUTH_MODE=cognito but /api/config has no cognito sign-in config"; echo "$CONFIG"; exit 1; }
+              fi
+              echo "Axoview API smoke test passed (serverStorage: $STORAGE, auth: ${AUTH_MODE:-none})."
           resources:
             requests:
               cpu: 10m

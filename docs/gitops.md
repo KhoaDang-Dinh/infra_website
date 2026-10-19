@@ -55,6 +55,7 @@ bundle's version back. The HPA's replica count is the exception (ignored on purp
 | Dev image pins | the dev Application, written by Image Updater | follows ECR; re-pinned after a rebuild |
 | Deploy bundles | ECR `axoview-deploy` (`dev`, `prod` move; `<env>-<sha>` kept) | what Argo CD pulls |
 | `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild |
+| Sign-in and cloud workspaces (`AUTH_MODE=cognito`, S3/DynamoDB storage) | `axoview-runtime-config`, switched by `ACCOUNTS` in `argocd-bootstrap.sh`: on for dev, off for prod unless the repository variable `PROD_ACCOUNTS=on` (`DEV_ACCOUNTS` overrides dev) | prod only turns it on once it runs an Axoview build with Cognito support; older builds reject `AUTH_MODE=cognito` |
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
 | Image Updater (dev only) | chart `argocd-image-updater` 1.3.2 (v1.3.1), `deploy/k8s/argocd/image-updater-values.yaml` | same |
 | Registry access for Argo CD | CronJob `argocd/argocd-ecr-token`, every 6 h, Pod Identity role `axoview-<env>-argocd-ecr` (read `axoview-deploy` only) | short-lived token, nothing stored |

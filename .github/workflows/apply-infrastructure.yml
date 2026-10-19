@@ -321,6 +321,9 @@ jobs:
         env:
           ENV_NAME: ${{ inputs.target }}
           GIT_BRANCH: ${{ github.ref_name }}
+          # Optional on/off override for Cognito sign-in and cloud workspaces;
+          # unset = on for dev, off for prod (argocd-bootstrap.sh).
+          ACCOUNTS: ${{ inputs.target == 'prod' && vars.PROD_ACCOUNTS || vars.DEV_ACCOUNTS }}
         # No keys: Argo CD pulls its bundle from ECR with a token minted in the
         # cluster through Pod Identity, and Image Updater writes to Argo CD.
         run: .github/scripts/argocd-bootstrap.sh
