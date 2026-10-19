@@ -540,7 +540,7 @@ spec:
                         },
                         "targets": [
                           {
-                            "expr": "{namespace=~\"axoview|argocd\"}",
+                            "expr": "{namespace=~\"axoview|argocd|kube-system\"}",
                             "refId": "A",
                             "maxLines": 1000
                           }
@@ -780,7 +780,7 @@ spec:
                 rule {
                   source_labels = ["__meta_kubernetes_namespace"]
                   action = "keep"
-                  regex = "axoview|argocd"
+                  regex = "axoview|argocd|kube-system"
                 }
               }
 
