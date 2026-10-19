@@ -97,8 +97,24 @@ variable "deployment_role_arn" {
   type        = string
 }
 
+variable "viewer_access_control" {
+  description = <<-EOT
+    CloudFront viewer access. NONE: no WAF. ON: a WAF lets in only
+    viewer_allowed_ipv4_cidrs and blocks everyone else. OFF: the same WAF stays
+    attached but allows everyone. ON and OFF switch the WAF's default action
+    only, so changing between them never deletes or recreates it.
+  EOT
+  type        = string
+  default     = "NONE"
+
+  validation {
+    condition     = contains(["NONE", "ON", "OFF"], var.viewer_access_control)
+    error_message = "viewer_access_control must be NONE, ON or OFF."
+  }
+}
+
 variable "viewer_allowed_ipv4_cidrs" {
-  description = "Optional CloudFront viewer IPv4 allowlist. When non-empty, all other viewers are blocked by WAF."
+  description = "IPv4 CIDRs allowed through the WAF while viewer_access_control is ON."
   type        = list(string)
   default     = []
 }

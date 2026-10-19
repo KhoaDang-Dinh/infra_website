@@ -7,7 +7,7 @@ ecr_repository_name  = "axoview-backend"
 release_sha = ""
 
 # ON (default): only these IPv4 CIDRs can open dev (WAF allowlist; dev is IPv4 only).
-# OFF: no WAF, dev is public, and the list is ignored.
+# OFF: the WAF allows everyone, dev is public, and the list is ignored.
 access_control_mode = "ON"
 
 # Required when access_control_mode is ON: public egress IPv4 CIDRs for developers/testers.

@@ -1,5 +1,14 @@
+# Viewer access control (var.viewer_access_control). The web ACL exists for both
+# ON and OFF and stays attached to the distribution; the mode only switches its
+# default action. Deleting a web ACL right after detaching it from CloudFront
+# fails with WAFAssociatedItemException (AWS keeps the association for minutes
+# after the distribution deploys), so an ON/OFF switch must never delete it.
+locals {
+  viewer_waf = var.viewer_access_control != "NONE"
+}
+
 resource "aws_wafv2_ip_set" "viewer" {
-  count    = length(var.viewer_allowed_ipv4_cidrs) > 0 ? 1 : 0
+  count    = local.viewer_waf ? 1 : 0
   provider = aws.us_east_1
 
   name               = "${local.name}-viewers"
@@ -9,14 +18,22 @@ resource "aws_wafv2_ip_set" "viewer" {
 }
 
 resource "aws_wafv2_web_acl" "viewer" {
-  count    = length(var.viewer_allowed_ipv4_cidrs) > 0 ? 1 : 0
+  count    = local.viewer_waf ? 1 : 0
   provider = aws.us_east_1
 
   name  = "${local.name}-viewer-access"
   scope = "CLOUDFRONT"
 
+  # ON: block everyone the allowlist rule below does not let in. OFF: allow all.
   default_action {
-    block {}
+    dynamic "block" {
+      for_each = var.viewer_access_control == "ON" ? [1] : []
+      content {}
+    }
+    dynamic "allow" {
+      for_each = var.viewer_access_control == "ON" ? [] : [1]
+      content {}
+    }
   }
 
   rule {
@@ -245,15 +262,15 @@ resource "aws_acm_certificate_validation" "viewer" {
 }
 
 locals {
-  # The viewer allowlist is IPv4 only, and the WAF blocks everything it does not
-  # list, so an IPv6 viewer is always blocked even from an allowed network
-  # ("Request blocked"). Browsers prefer IPv6 when they have it, so an
-  # allowlisted distribution is served over IPv4 only (no IPv6, no AAAA record).
-  viewer_ipv6 = length(var.viewer_allowed_ipv4_cidrs) == 0
+  # The viewer allowlist is IPv4 only, and with access control ON the WAF blocks
+  # everything it does not list, so an IPv6 viewer is always blocked even from
+  # an allowed network ("Request blocked"). Browsers prefer IPv6 when they have
+  # it, so while ON the distribution is IPv4 only (no IPv6, no AAAA record).
+  viewer_ipv6 = var.viewer_access_control != "ON"
 }
 
 resource "aws_cloudfront_distribution" "this" {
-  web_acl_id          = length(var.viewer_allowed_ipv4_cidrs) > 0 ? aws_wafv2_web_acl.viewer[0].arn : null
+  web_acl_id          = local.viewer_waf ? aws_wafv2_web_acl.viewer[0].arn : null
   enabled             = true
   is_ipv6_enabled     = local.viewer_ipv6
   comment             = local.name
