@@ -89,9 +89,19 @@ log group for each cluster:
 | prod | <cluster-name>-observability | /aws/containerinsights/<cluster-name>/application |
 
 The dashboard shows node CPU and memory, Axoview and Argo CD container restart
-metrics, and recent Axoview/Argo CD container logs. The log group keeps 7 days
-of data. Open CloudWatch → Dashboards in the AWS account and Region used by
-that environment's infrastructure deployment. Each cluster has its own dashboard.
+metrics, and recent Axoview/Argo CD container logs. Open CloudWatch → Dashboards
+in the AWS account and Region used by that environment's infrastructure
+deployment. Each cluster has its own dashboard.
+
+CloudWatch Logs keeps data indefinitely unless a retention period is set. To cap
+application logs at 7 days, run this once for each cluster after its log group
+exists:
+
+```bash
+aws logs put-retention-policy \\
+  --log-group-name "/aws/containerinsights/<cluster-name>/application" \\
+  --retention-in-days 7
+```
 
 Argo CD application sync and health remain available directly from Argo CD:
 
