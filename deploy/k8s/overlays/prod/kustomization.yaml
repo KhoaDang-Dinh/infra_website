@@ -1,8 +1,16 @@
-# Release pin for prod, synced by Argo CD in the prod cluster. Not pinned yet:
-# the Promote dev to prod workflow writes the images block here (a pull
-# request to main) once dev runs a master-<sha> release.
+# Release pin for prod, published as axoview-deploy:prod and synced by
+# Argo CD in the prod cluster. Written by the Promote dev to prod workflow
+# (a pull request to main); revert that PR to roll back.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
   - ../../base
+
+images:
+  - name: axoview-api
+    newName: 590183737254.dkr.ecr.ap-southeast-1.amazonaws.com/axoview-backend
+    newTag: master-f6a773c719383c1ce97770ca58ea40b0200bb3f7
+  - name: axoview-frontend
+    newName: 590183737254.dkr.ecr.ap-southeast-1.amazonaws.com/axoview-frontend
+    newTag: master-f6a773c719383c1ce97770ca58ea40b0200bb3f7
