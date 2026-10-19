@@ -199,7 +199,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         type = "metric", x = 12, y = 0, width = 12, height = 6
         properties = {
           title   = "Node memory utilization", view = "timeSeries"
-          region = var.aws_region, period = 300
+          region  = var.aws_region, period = 300
           metrics = [["ContainerInsights", "node_memory_utilization", "ClusterName", aws_eks_cluster.this.name]]
         }
       },
