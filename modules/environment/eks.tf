@@ -164,11 +164,6 @@ resource "aws_iam_role_policy_attachment" "xray_write" {
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
 }
 
-resource "aws_cloudwatch_log_group" "application" {
-  name              = "/aws/containerinsights/${aws_eks_cluster.this.name}/application"
-  retention_in_days = 7
-}
-
 resource "aws_eks_addon" "cloudwatch_observability" {
   cluster_name = aws_eks_cluster.this.name
   addon_name   = "amazon-cloudwatch-observability"
@@ -180,7 +175,6 @@ resource "aws_eks_addon" "cloudwatch_observability" {
 
   depends_on = [
     aws_eks_addon.pod_identity,
-    aws_cloudwatch_log_group.application,
     aws_iam_role_policy_attachment.cloudwatch_agent,
     aws_iam_role_policy_attachment.xray_write,
   ]
@@ -214,10 +208,10 @@ resource "aws_cloudwatch_dashboard" "observability" {
         properties = {
           title = "Axoview container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
-          metrics = [[{
+          metrics = [{
             expression = "SEARCH('{ContainerInsights,PodName,Namespace,ClusterName} MetricName=\"pod_number_of_container_restarts\" Namespace=\"axoview\" ClusterName=\"${aws_eks_cluster.this.name}\"', 'Maximum', 300)"
             id = "e1", label = "Axoview restarts"
-          }]]
+          }]
         }
       },
       {
@@ -236,8 +230,8 @@ resource "aws_cloudwatch_dashboard" "observability" {
         properties = {
           title = "Axoview and Argo CD container logs", view = "table"
           region = var.aws_region
-          logGroupNames = [aws_cloudwatch_log_group.application.name]
-          query = ${query}
+          logGroupNames = ["/aws/containerinsights/${aws_eks_cluster.this.name}/application"]
+          query = "fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\\"axoview\\", \\"argocd\\"] | sort @timestamp desc | limit 100"
         }
       }
     ]
