@@ -17,7 +17,9 @@
 #      watches ECR for new Axoview release images (dev-<sha> / master-<sha>) and
 #      sets them on the dev Application itself (write-back method `argocd`), so
 #      it needs no Git access. Prod never updates itself.
-#   5. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
+#   5. Cluster observability (Prometheus and Grafana, installed by Argo CD in
+#      both environments; private Grafana ClusterIP, no persistent volumes).
+#   6. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
 #      path overlays/<env> (published by publish-deploy-bundle.sh). Prod's is
 #      created once overlays/prod is pinned, so it never deploys placeholders.
 #
@@ -331,7 +333,129 @@ EOF
   echo "Image Updater sets new $REGISTRY release images on the dev Application."
 fi
 
-# --- 5. Application -----------------------------------------------------------
+# --- 5. Cluster observability (both environments) -------------------------------
+# Each cluster gets its own Prometheus and Grafana. Grafana remains ClusterIP-only;
+# its admin password is generated once per cluster and stored only in a Kubernetes Secret.
+OBS_NS=monitoring
+OBS_APP=axoview-observability
+OBS_CHART_VERSION="92.10.1" # prometheus-community/kube-prometheus-stack
+kubectl create namespace "$OBS_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+if ! kubectl -n "$OBS_NS" get secret "$OBS_APP-grafana" >/dev/null 2>&1; then
+  grafana_password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  kubectl -n "$OBS_NS" create secret generic "$OBS_APP-grafana" \
+    --from-literal=admin-user=admin \
+    --from-literal=admin-password="$grafana_password" >/dev/null
+  unset grafana_password
+fi
+kubectl apply -f - <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: $OBS_APP
+  namespace: $ARGOCD_NS
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: $OBS_CHART_VERSION
+    helm:
+      releaseName: $OBS_APP
+      values: |
+        fullnameOverride: $OBS_APP
+        grafana:
+          enabled: true
+          admin:
+            existingSecret: $OBS_APP-grafana
+          persistence:
+            enabled: false
+          service:
+            type: ClusterIP
+          ingress:
+            enabled: false
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          dashboards:
+            default:
+              axoview-cluster:
+                json: |
+                  {
+                    "uid": "axoview-cluster",
+                    "title": "Axoview cluster",
+                    "schemaVersion": 39,
+                    "version": 1,
+                    "refresh": "30s",
+                    "panels": [
+                      {
+                        "id": 1,
+                        "title": "Running container images",
+                        "type": "table",
+                        "datasource": {"type": "prometheus", "uid": "prometheus"},
+                        "gridPos": {"h": 14, "w": 24, "x": 0, "y": 0},
+                        "targets": [
+                          {
+                            "expr": "kube_pod_container_info",
+                            "format": "table",
+                            "instant": true,
+                            "refId": "A"
+                          }
+                        ],
+                        "options": {
+                          "showHeader": true,
+                          "cellHeight": "sm",
+                          "footer": {"show": false}
+                        },
+                        "fieldConfig": {
+                          "defaults": {},
+                          "overrides": [
+                            {
+                              "matcher": {"id": "byName", "options": "Time"},
+                              "properties": [{"id": "custom.hidden", "value": true}]
+                            },
+                            {
+                              "matcher": {"id": "byName", "options": "Value"},
+                              "properties": [{"id": "custom.hidden", "value": true}]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+        alertmanager:
+          enabled: false
+        prometheus:
+          prometheusSpec:
+            replicas: 1
+            retention: 24h
+            storageSpec: {}
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                cpu: 500m
+                memory: 1Gi
+        kubeStateMetrics:
+          enabled: true
+        nodeExporter:
+          enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: $OBS_NS
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+EOF
+
+# --- 6. Application -----------------------------------------------------------
 if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/$OVERLAY" >/dev/null 2>&1; then
   echo "::notice::deploy/k8s/$OVERLAY is not pinned to a master release yet; the prod Application is created by the first Apply after a Promote dev to prod PR is merged."
   exit 0
