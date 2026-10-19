@@ -17,7 +17,7 @@
 #      watches ECR for new Axoview release images (dev-<sha> / master-<sha>) and
 #      sets them on the dev Application itself (write-back method `argocd`), so
 #      it needs no Git access. Prod never updates itself.
-#   5. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
+#   6. The axoview Application: OCI bundle <registry>/<deploy repo>, tag <env>,
 #      path overlays/<env> (published by publish-deploy-bundle.sh). Prod's is
 #      created once overlays/prod is pinned, so it never deploys placeholders.
 #
@@ -397,7 +397,7 @@ spec:
                         "gridPos": {"h": 14, "w": 24, "x": 0, "y": 0},
                         "targets": [
                           {
-                            "expr": "kube_pod_container_info{namespace!~\\"kube-system|monitoring\\"}",
+                            "expr": "kube_pod_container_info",
                             "format": "table",
                             "instant": true,
                             "refId": "A"
@@ -453,7 +453,7 @@ spec:
       - CreateNamespace=true
 EOF
 
-# --- 5. Application -----------------------------------------------------------
+# --- 6. Application -----------------------------------------------------------
 if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/$OVERLAY" >/dev/null 2>&1; then
   echo "::notice::deploy/k8s/$OVERLAY is not pinned to a master release yet; the prod Application is created by the first Apply after a Promote dev to prod PR is merged."
   exit 0
