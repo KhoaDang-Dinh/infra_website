@@ -30,6 +30,8 @@ elif grep -qi 'BucketNotEmpty' <<<"$TEXT"; then
   HINT="A bucket still has objects or versions. The destroy workflows empty the frontend bucket, and the data bucket only with allow_data_destroy=true."
 elif grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
   HINT="Several hosted zones share the domain name. The foundation step of Apply infrastructure (global DNS) adopts the zone the domain is delegated to, removes an empty duplicate Terraform created, and publishes the zone ID the environments use; set ROUTE53_ZONE_ID if public DNS cannot tell them apart."
+elif grep -q 'ResourceInUse' <<<"$TEXT" && grep -qi 'target group' <<<"$TEXT"; then
+  HINT="Terraform tried to delete a target group the ALB listener still uses. Re-run Apply infrastructure: its 'Pre-apply migrations' step moves the listener to the pod target group first, then this plan deletes the old group."
 elif grep -q 'DuplicateProviderException' <<<"$TEXT"; then
   HINT="The user pool already has this identity provider, but this state does not. The step 'Adopt existing resources into state' imports a Google provider automatically when the axoview/google-oauth secret exists; re-run Apply infrastructure. For another provider, terraform import it (<pool id>:<provider name>) or delete it in the Cognito console."
 elif grep -q 'ParameterAlreadyExists' <<<"$TEXT"; then
