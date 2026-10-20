@@ -12,8 +12,9 @@
 #   targeted apply of the listener does not help either: it pulls in the old
 #   group, which the listener depended on, and fails the same way.
 #   While the old group is still in state, this:
-#     1. creates the pod target group if it does not exist yet (targeted
-#        apply of that group alone; it depends only on the VPC),
+#     1. adopts the pod target group if an earlier failed apply created it
+#        outside state (terraform import), or creates it if it does not exist
+#        (targeted apply of that group alone; it depends only on the VPC),
 #     2. points the listener at it with the AWS CLI (modify-listener),
 #   so the plan finds the listener as configured and only deletes the old,
 #   now unused group.
@@ -37,11 +38,23 @@ attr() {   # attr <address> <attribute>: from the current state
 }
 
 if ! grep -qxF "$NEW_TG" <<<"$STATE"; then
-  echo "Creating the pod target group first."
+  # An earlier failed apply may have created it without recording it in state.
+  # Its name is substr("axoview-<env>-api-pods", 0, 32); <env> is this stack's
+  # directory (envs/dev, envs/prod).
+  NEW_TG_NAME="axoview-$(basename "$PWD")-api-pods"
+  EXISTING="$(aws elbv2 describe-target-groups --region "$AWS_REGION" --names "$NEW_TG_NAME" \
+    --query 'TargetGroups[0].TargetGroupArn' --output text 2>/dev/null || true)"
   # TF_CLI_ARGS_plan holds -var-file=<tfvars> when one is configured
-  # (terraform-config action); this apply needs the same variables.
-  # shellcheck disable=SC2086
-  "$HERE/terraform-run.sh" apply -auto-approve ${TF_CLI_ARGS_plan:-} -target="$NEW_TG"
+  # (terraform-config action); import and apply need the same variables.
+  if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
+    echo "Adopting the existing pod target group $NEW_TG_NAME into state."
+    # shellcheck disable=SC2086
+    terraform import -input=false -no-color ${TF_CLI_ARGS_plan:-} "$NEW_TG" "$EXISTING"
+  else
+    echo "Creating the pod target group first."
+    # shellcheck disable=SC2086
+    "$HERE/terraform-run.sh" apply -auto-approve ${TF_CLI_ARGS_plan:-} -target="$NEW_TG"
+  fi
 fi
 
 LISTENER_ARN="$(attr "$LISTENER" arn)"
