@@ -182,13 +182,62 @@ resource "aws_eks_addon" "cloudwatch_observability" {
 
 # Each environment module instance owns its own dashboard and log group. The
 # cluster-specific name keeps dev and prod views separate even in one account.
+locals {
+  application_log_group = "/aws/containerinsights/${aws_eks_cluster.this.name}/application"
+
+  # Parses the release reporter's line (deploy/k8s/base/release-report.py):
+  # axoview_release change=<c> api=<tag> frontend=<tag> commit=<sha> revision=<n> previous_api=<tag> ready=<a>/<d>
+  release_parse = "filter @message like /axoview_release change=/ | parse @message /change=(?<change>[a-z]+) api=(?<api>\\S+) frontend=(?<frontend>\\S+) commit=(?<commit>\\S+) revision=(?<revision>[0-9]+) previous_api=(?<previous_api>\\S+) ready=(?<ready>[0-9]+\\/[0-9]+)/"
+}
+
 resource "aws_cloudwatch_dashboard" "observability" {
   dashboard_name = "${aws_eks_cluster.this.name}-observability"
 
   dashboard_body = jsonencode({
+    # Log widgets search only the dashboard's time range; the release reporter
+    # logs at least every 6 hours (heartbeat), so 7 days always has data.
+    start = "-P7D"
     widgets = [
       {
-        type = "metric", x = 0, y = 0, width = 12, height = 6
+        type = "text", x = 0, y = 0, width = 24, height = 2
+        properties = {
+          markdown = "## Releases\nOne row per Argo CD sync of the API (deploy/k8s/base/release-report.yaml): **rollout** (new version), **rollback** (back to a version it ran before), **restart** (same version, new pods), **failed** (sync failed; the version it tried), **unchanged**. Versions are image tags `<branch>-<commit>`; open a commit at `https://github.com/KhoaDang-Dinh/axoview/commit/<commit>`."
+        }
+      },
+      {
+        type = "log", x = 0, y = 2, width = 24, height = 3
+        properties = {
+          title  = "Running now", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | ${local.release_parse} | filter change != \"failed\" | sort @timestamp desc | limit 1 | display @timestamp, api, frontend, commit, revision, ready"
+        }
+      },
+      {
+        type = "log", x = 0, y = 5, width = 24, height = 7
+        properties = {
+          title  = "Release history (rollouts, rollbacks, restarts, failed syncs)", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | ${local.release_parse} | filter change != \"current\" | sort @timestamp desc | limit 50 | display @timestamp, change, api, previous_api, frontend, commit, revision, ready"
+        }
+      },
+      {
+        type = "log", x = 0, y = 12, width = 12, height = 6
+        properties = {
+          title  = "Releases per day", view = "bar", stacked = true
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | ${local.release_parse} | stats sum(strcontains(change, \"rollout\")) as rollouts, sum(strcontains(change, \"rollback\")) as rollbacks, sum(strcontains(change, \"restart\")) as restarts, sum(strcontains(change, \"failed\")) as failed by bin(1d)"
+        }
+      },
+      {
+        type = "metric", x = 12, y = 12, width = 12, height = 6
+        properties = {
+          title   = "API pods running (a rollout adds one, then replaces the old ones)", view = "timeSeries"
+          region  = var.aws_region, period = 60, stat = "Maximum"
+          metrics = [["ContainerInsights", "namespace_number_of_running_pods", "ClusterName", aws_eks_cluster.this.name, "Namespace", "axoview"]]
+        }
+      },
+      {
+        type = "metric", x = 0, y = 18, width = 12, height = 6
         properties = {
           title   = "Node CPU utilization", view = "timeSeries"
           region  = var.aws_region, period = 300
@@ -196,7 +245,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 12, y = 0, width = 12, height = 6
+        type = "metric", x = 12, y = 18, width = 12, height = 6
         properties = {
           title   = "Node memory utilization", view = "timeSeries"
           region  = var.aws_region, period = 300
@@ -204,7 +253,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 0, y = 6, width = 12, height = 6
+        type = "metric", x = 0, y = 24, width = 12, height = 6
         properties = {
           title  = "Axoview container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
@@ -217,7 +266,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 12, y = 6, width = 12, height = 6
+        type = "metric", x = 12, y = 24, width = 12, height = 6
         properties = {
           title  = "Argo CD container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
@@ -230,7 +279,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "log", x = 0, y = 12, width = 24, height = 10
+        type = "log", x = 0, y = 30, width = 24, height = 10
         properties = {
           title  = "Axoview and Argo CD container logs", view = "table"
           region = var.aws_region

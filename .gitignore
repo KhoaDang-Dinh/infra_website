@@ -14,3 +14,6 @@ bootstrap/artifacts/backend_s3.tf
 
 # Lambda packages built by the archive provider during plan.
 .build/
+
+# Python bytecode (tests import scripts such as deploy/k8s/base/release-report.py).
+__pycache__/

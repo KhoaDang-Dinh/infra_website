@@ -1,0 +1,193 @@
+# Reports every rollout, rollback and failed sync of the API to CloudWatch.
+#
+# Two Argo CD hooks run release-report.py (kustomization.yaml's
+# configMapGenerator) and print one "axoview_release ..." line that Container
+# Insights ships to /aws/containerinsights/<cluster>/application; the
+# observability dashboard parses it (modules/environment/eks.tf):
+#   - PostSync, wave 2: after the smoke test (0) and the frontend publish (1),
+#     so what it reports is live: rollout, rollback, restart or unchanged.
+#   - SyncFail: the sync failed (unhealthy rollout, smoke test failed); it
+#     reports the version that was being deployed.
+# Read-only: get the Deployment and the frontend Job, list ReplicaSets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: axoview-release-report
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: axoview-release-report
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["axoview-api"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: ["axoview-frontend-publish"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: axoview-release-report
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: axoview-release-report
+subjects:
+  - kind: ServiceAccount
+    name: axoview-release-report
+    namespace: axoview
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: axoview-release-report
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: axoview-release-report
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: report
+          image: python:3.13.16-alpine3.24
+          command: ["python3", "/report/release-report.py"]
+          env:
+            - name: REPORT_MODE
+              value: completed
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          volumeMounts:
+            - name: script
+              mountPath: /report
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: script
+          configMap:
+            name: axoview-release-report
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: axoview-release-report-failed
+  annotations:
+    argocd.argoproj.io/hook: SyncFail
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: axoview-release-report
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: report
+          image: python:3.13.16-alpine3.24
+          command: ["python3", "/report/release-report.py"]
+          env:
+            - name: REPORT_MODE
+              value: failed
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          volumeMounts:
+            - name: script
+              mountPath: /report
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: script
+          configMap:
+            name: axoview-release-report
+---
+# Heartbeat: reports what runs every 6 hours (change=current), so the
+# dashboard's "running now" widget has data even when nothing was deployed
+# within its time range.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: axoview-release-heartbeat
+spec:
+  schedule: "23 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: axoview-release-report
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: report
+              image: python:3.13.16-alpine3.24
+              command: ["python3", "/report/release-report.py"]
+              env:
+                - name: REPORT_MODE
+                  value: heartbeat
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+              volumeMounts:
+                - name: script
+                  mountPath: /report
+                  readOnly: true
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { cpu: 100m, memory: 64Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+          volumes:
+            - name: script
+              configMap:
+                name: axoview-release-report

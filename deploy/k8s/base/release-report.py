@@ -1,0 +1,159 @@
+"""Log what this Argo CD sync deployed, for the CloudWatch dashboard.
+
+Runs as the axoview-release-report hooks (release-report.yaml): PostSync after
+a successful sync, SyncFail after a failed one. Reads the API Deployment and
+its ReplicaSets (read-only RBAC) and prints one line the dashboard parses:
+
+  axoview_release change=<c> api=<tag> frontend=<tag> commit=<sha12> revision=<n> previous_api=<tag> ready=<a>/<d>
+
+change is one of:
+  rollout   the API moved to a new version in this sync
+  rollback  the API moved back to a version it ran before (Kubernetes reuses
+            that version's ReplicaSet and records revision-history on it)
+  restart   new pods with the same version (config change, kubectl restart)
+  unchanged the sync touched nothing in the API (still reports what runs)
+  failed    the sync failed; api= is the version it tried to deploy
+  current   the 6-hourly heartbeat (axoview-release-heartbeat): what runs now,
+            so the dashboard's "running now" never goes empty
+
+Only the Python standard library: no kubectl, no extra image.
+"""
+
+import json
+import os
+import ssl
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+API = "https://kubernetes.default.svc"
+DEPLOYMENT = "axoview-api"
+FRONTEND_JOB = "axoview-frontend-publish"
+REVISION = "deployment.kubernetes.io/revision"
+REVISION_HISTORY = "deployment.kubernetes.io/revision-history"
+# A rollout finished within this window counts as part of this sync.
+RECENT = timedelta(minutes=int(os.environ.get("RECENT_MINUTES", "20")))
+
+
+def tag(image):
+    """axoview-backend:dev-<sha> -> dev-<sha>; ...@sha256:<d> -> sha256:<d12>."""
+    if not image:
+        return "-"
+    if "@sha256:" in image:
+        return "sha256:" + image.split("@sha256:", 1)[1][:12]
+    last = image.rsplit("/", 1)[-1]
+    return last.split(":", 1)[1] if ":" in last else "latest"
+
+
+def commit(tag_value):
+    """dev-<40 hex> / master-<40 hex> -> the first 12 characters of the commit."""
+    _, _, rest = tag_value.partition("-")
+    return rest[:12] if len(rest) == 40 and all(c in "0123456789abcdef" for c in rest) else "-"
+
+
+def api_image(pod_template):
+    for container in pod_template.get("spec", {}).get("containers", []):
+        if container.get("name") == "api":
+            return container.get("image", "")
+    return ""
+
+
+def revision_of(obj):
+    try:
+        return int(obj.get("metadata", {}).get("annotations", {}).get(REVISION, "0"))
+    except ValueError:
+        return 0
+
+
+def parse_time(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def classify(mode, deployment, replicasets, now):
+    """Return (change, current_rs, previous_rs) for the Deployment and its ReplicaSets."""
+    if mode == "failed":
+        return "failed", None, None
+    revision = revision_of(deployment)
+    owned = [rs for rs in replicasets if revision_of(rs) > 0]
+    current = next((rs for rs in owned if revision_of(rs) == revision), None)
+    older = [rs for rs in owned if revision_of(rs) < revision]
+    previous = max(older, key=revision_of) if older else None
+
+    progressing = next(
+        (c for c in deployment.get("status", {}).get("conditions", []) if c.get("type") == "Progressing"), {}
+    )
+    finished = parse_time(progressing.get("lastUpdateTime"))
+    recent = (
+        progressing.get("reason") == "NewReplicaSetAvailable"
+        and finished is not None
+        and now - finished <= RECENT
+        and current is not None
+        and (now - (parse_time(current["metadata"].get("creationTimestamp")) or now) <= RECENT
+             or REVISION_HISTORY in current["metadata"].get("annotations", {}))
+    )
+    if not recent:
+        return "unchanged", current, previous
+    if previous is None:
+        return "rollout", current, previous  # first deploy of this Deployment
+    if REVISION_HISTORY in current["metadata"].get("annotations", {}):
+        return "rollback", current, previous
+    if api_image(current.get("spec", {}).get("template", {})) == api_image(previous.get("spec", {}).get("template", {})):
+        return "restart", current, previous
+    return "rollout", current, previous
+
+
+def report(mode, deployment, replicasets, frontend_job, now):
+    change, _, previous = classify(mode, deployment, replicasets, now)
+    if mode == "heartbeat":
+        change = "current"
+    api = tag(api_image(deployment.get("spec", {}).get("template", {})))
+    previous_api = tag(api_image(previous.get("spec", {}).get("template", {}))) if previous else "-"
+    frontend = "-"
+    if frontend_job:
+        for container in frontend_job.get("spec", {}).get("template", {}).get("spec", {}).get("initContainers", []):
+            if container.get("name") == "extract":
+                frontend = tag(container.get("image", ""))
+    status = deployment.get("status", {})
+    ready = f"{status.get('availableReplicas', 0)}/{deployment.get('spec', {}).get('replicas', 0)}"
+    return (
+        f"axoview_release change={change} api={api} frontend={frontend} commit={commit(api)} "
+        f"revision={revision_of(deployment)} previous_api={previous_api} ready={ready}"
+    )
+
+
+def get(path, token, context):
+    request = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, context=context, timeout=10) as response:
+        return json.load(response)
+
+
+def main():
+    mode = os.environ.get("REPORT_MODE", "completed")
+    namespace = open(f"{SA}/namespace").read().strip()
+    token = open(f"{SA}/token").read().strip()
+    context = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+
+    deployment = get(f"/apis/apps/v1/namespaces/{namespace}/deployments/{DEPLOYMENT}", token, context)
+    replicasets = [
+        rs
+        for rs in get(f"/apis/apps/v1/namespaces/{namespace}/replicasets?labelSelector=app%3D{DEPLOYMENT}", token, context)["items"]
+        if any(o.get("kind") == "Deployment" and o.get("name") == DEPLOYMENT for o in rs["metadata"].get("ownerReferences", []))
+    ]
+    try:
+        frontend_job = get(f"/apis/batch/v1/namespaces/{namespace}/jobs/{FRONTEND_JOB}", token, context)
+    except urllib.error.HTTPError:
+        frontend_job = None
+
+    print(report(mode, deployment, replicasets, frontend_job, datetime.now(timezone.utc)), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:  # never fail the sync because reporting failed
+        print(f"axoview_release_error {type(error).__name__}: {error}", file=sys.stderr, flush=True)
