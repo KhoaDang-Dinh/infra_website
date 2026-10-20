@@ -118,3 +118,9 @@ variable "viewer_allowed_ipv4_cidrs" {
   type        = list(string)
   default     = []
 }
+
+variable "traffic_log_retention_days" {
+  description = "Days to keep raw CloudFront access logs (they include viewer IPs) in the traffic bucket."
+  type        = number
+  default     = 90
+}

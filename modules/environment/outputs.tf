@@ -57,3 +57,12 @@ output "app_pod_identity_role_arn" {
 output "release_sha" {
   value = var.release_sha
 }
+
+output "traffic_athena_workgroup" {
+  description = "Athena workgroup with the saved traffic queries (CloudFront access logs)."
+  value       = aws_athena_workgroup.traffic.name
+}
+
+output "traffic_logs_bucket" {
+  value = aws_s3_bucket.traffic.bucket
+}

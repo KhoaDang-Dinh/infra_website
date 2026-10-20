@@ -55,3 +55,11 @@ output "access_control_mode" {
     error_message = "access_control_mode is ON but dev_allowed_ipv4_cidrs is empty. Set DEV_ALLOWED_IPV4_CIDRS_JSON, or set ACCESS_CONTROL_MODE=OFF to make dev public."
   }
 }
+
+output "traffic_athena_workgroup" {
+  value = module.environment.traffic_athena_workgroup
+}
+
+output "traffic_logs_bucket" {
+  value = module.environment.traffic_logs_bucket
+}
