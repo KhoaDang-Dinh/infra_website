@@ -15,3 +15,10 @@ resources:
   - workload.yaml
   - smoke-test.yaml
   - frontend-publish.yaml
+  - release-report.yaml
+
+# The release reporter's script (release-report.py), mounted by its hooks.
+configMapGenerator:
+  - name: axoview-release-report
+    files:
+      - release-report.py
