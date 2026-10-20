@@ -45,3 +45,11 @@ output "cognito_domain" {
 output "release_sha" {
   value = module.environment.release_sha
 }
+
+output "traffic_athena_workgroup" {
+  value = module.environment.traffic_athena_workgroup
+}
+
+output "traffic_logs_bucket" {
+  value = module.environment.traffic_logs_bucket
+}
