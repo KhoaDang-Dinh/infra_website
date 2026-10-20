@@ -63,3 +63,11 @@ output "traffic_athena_workgroup" {
 output "traffic_logs_bucket" {
   value = module.environment.traffic_logs_bucket
 }
+
+output "google_sign_in_enabled" {
+  value = module.environment.google_sign_in_enabled
+}
+
+output "google_redirect_uri" {
+  value = module.environment.google_redirect_uri
+}
