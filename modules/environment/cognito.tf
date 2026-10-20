@@ -23,6 +23,14 @@ resource "aws_cognito_user_pool" "this" {
   user_pool_add_ons {
     advanced_security_mode = "AUDIT"
   }
+
+  # Account linking for Google sign-in (google_sign_in.tf); absent until then.
+  dynamic "lambda_config" {
+    for_each = local.google_enabled ? [1] : []
+    content {
+      pre_sign_up = aws_lambda_function.cognito_pre_signup[0].arn
+    }
+  }
 }
 
 resource "aws_cognito_user_pool_client" "spa" {
@@ -34,7 +42,7 @@ resource "aws_cognito_user_pool_client" "spa" {
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_flows_user_pool_client = true
   allowed_oauth_scopes                 = ["openid", "email", "profile"]
-  supported_identity_providers         = ["COGNITO"]
+  supported_identity_providers         = local.identity_providers
 
   callback_urls = ["https://${var.domain_name}/app/auth/callback"]
   logout_urls   = ["https://${var.domain_name}/"]
@@ -51,6 +59,9 @@ resource "aws_cognito_user_pool_client" "spa" {
     id_token      = "minutes"
     refresh_token = "days"
   }
+
+  # The providers above must exist before the client can name them.
+  depends_on = [aws_cognito_identity_provider.google]
 }
 
 resource "aws_cognito_user_pool_domain" "this" {

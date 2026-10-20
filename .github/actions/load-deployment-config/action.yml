@@ -95,6 +95,7 @@ runs:
             cognito_client_id) echo COGNITO_CLIENT_ID ;;
             cognito_issuer) echo COGNITO_ISSUER ;;
             cognito_domain) echo COGNITO_DOMAIN ;;
+            cognito_identity_providers) echo COGNITO_IDENTITY_PROVIDERS ;;
             *)
               echo "::error::Unknown deployment parameter '$1'." >&2
               return 1
@@ -117,6 +118,17 @@ runs:
 
         if [ "$missing" -ne 0 ]; then
           exit 1
+        fi
+
+        # Optional: exported when present, so a stack applied before the
+        # parameter existed still loads.
+        if [ "$COMPONENT" = "full" ]; then
+          for key in cognito_identity_providers; do
+            value="$(value_for "$key")"
+            if [ -n "$value" ] && [ "$value" != "null" ]; then
+              echo "$(export_name_for "$key")=$value" >> "$GITHUB_ENV"
+            fi
+          done
         fi
 
         {
