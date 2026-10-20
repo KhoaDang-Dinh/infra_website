@@ -256,6 +256,12 @@ jobs:
         working-directory: ${{ steps.stack.outputs.dir }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/adopt-existing.sh"
 
+      # Ordering fixes Terraform cannot express (e.g. move the ALB listener to
+      # the pod target group before the old group is deleted). No-op when done.
+      - name: Pre-apply migrations
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/pre-apply-migrations.sh"
+
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
