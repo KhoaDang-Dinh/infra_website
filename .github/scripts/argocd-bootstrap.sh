@@ -33,7 +33,10 @@
 #   ENV_NAME, AWS_REGION, ECR_REPOSITORY, ECR_FRONTEND_REPOSITORY,
 #   ECR_DEPLOY_REPOSITORY, PUBLIC_BASE_URL, DATA_BUCKET, DYNAMODB_TABLE,
 #   COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_ISSUER, FRONTEND_BUCKET,
-#   CLOUDFRONT_DISTRIBUTION_ID; COGNITO_DOMAIN while ACCOUNTS is on.
+#   CLOUDFRONT_DISTRIBUTION_ID, EKS_CLUSTER_NAME, API_TARGET_GROUP_ARN, VPC_ID;
+#   COGNITO_DOMAIN while ACCOUNTS is on.
+#   COGNITO_IDENTITY_PROVIDERS (optional, e.g. COGNITO,Google): the sign-in
+#   methods on the app client; the app shows one button per provider.
 #   ACCOUNTS (optional): on = Cognito sign-in and cloud workspaces (the API runs
 #   with AUTH_MODE=cognito and S3/DynamoDB storage); off = no sign-in, no server
 #   storage. Default: on for dev, off for prod until prod runs an Axoview build
@@ -45,6 +48,8 @@ IMAGE_UPDATER_CHART_VERSION="1.3.2"     # Argo CD Image Updater v1.3.1
 AWS_CLI_IMAGE="public.ecr.aws/aws-cli/aws-cli:2.38.0"
 CURL_IMAGE="curlimages/curl:8.23.0"
 HELM_REPO=https://argoproj.github.io/argo-helm
+LB_CONTROLLER_CHART_VERSION="3.6.0"     # AWS Load Balancer Controller v3.6.0
+EKS_HELM_REPO=https://aws.github.io/eks-charts
 ARGOCD_NS=argocd
 APP_NS=axoview
 REPO_SECRET=axoview-deploy-repo
@@ -52,7 +57,8 @@ ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
 required=(ENV_NAME AWS_REGION ECR_REPOSITORY ECR_FRONTEND_REPOSITORY ECR_DEPLOY_REPOSITORY
           PUBLIC_BASE_URL DATA_BUCKET DYNAMODB_TABLE COGNITO_USER_POOL_ID COGNITO_CLIENT_ID
-          COGNITO_ISSUER FRONTEND_BUCKET CLOUDFRONT_DISTRIBUTION_ID)
+          COGNITO_ISSUER FRONTEND_BUCKET CLOUDFRONT_DISTRIBUTION_ID EKS_CLUSTER_NAME
+          API_TARGET_GROUP_ARN VPC_ID)
 for name in "${required[@]}"; do
   [ -n "${!name:-}" ] || { echo "::error::argocd-bootstrap.sh: $name is not set."; exit 1; }
 done
@@ -71,6 +77,7 @@ if [ "$ACCOUNTS" = on ]; then
   ACCOUNT_SETTINGS=(
     --from-literal=AUTH_MODE=cognito
     --from-literal=COGNITO_DOMAIN="$COGNITO_DOMAIN"
+    --from-literal=COGNITO_IDENTITY_PROVIDERS="${COGNITO_IDENTITY_PROVIDERS:-COGNITO}"
     --from-literal=ENABLE_SERVER_STORAGE=true
     --from-literal=STORAGE_ADAPTER=aws
   )
@@ -102,6 +109,7 @@ apply_configmap_if_changed() {
 }
 
 # helm_ensure <release> <chart> <version> <values-file>...: install or upgrade
+# (from $HELM_REPO into $ARGOCD_NS unless HELM_ENSURE_REPO / HELM_ENSURE_NS are set)
 # only when the chart version or the merged values differ from what is deployed.
 helm_ensure() {
   local release="$1" chart="$2" version="$3"; shift 3
@@ -119,11 +127,11 @@ print(json.dumps(out))
 PY
 )"
   want="$(jq -S . <<<"$want")"
-  live_release="$(helm list -n "$ARGOCD_NS" --filter "^$release\$" -o json 2>/dev/null | jq -c '.[0] // empty' || true)"
+  live_release="$(helm list -n "${HELM_ENSURE_NS:-$ARGOCD_NS}" --filter "^$release\$" -o json 2>/dev/null | jq -c '.[0] // empty' || true)"
   [ -n "$live_release" ] || live_release='{}'
   live_chart="$(jq -r '.chart // empty' <<<"$live_release")"
   live_status="$(jq -r '.status // empty' <<<"$live_release")"
-  live_values="$(helm get values "$release" -n "$ARGOCD_NS" -o json 2>/dev/null | jq -S . || echo null)"
+  live_values="$(helm get values "$release" -n "${HELM_ENSURE_NS:-$ARGOCD_NS}" -o json 2>/dev/null | jq -S . || echo null)"
 
   if [ "$live_chart" = "$chart-$version" ] && [ "$live_status" = deployed ] && [ "$live_values" = "$want" ]; then
     echo "$release: $chart $version already installed with the current values."
@@ -131,16 +139,20 @@ PY
   fi
   case "$live_status" in
     ""|deployed|failed) ;;
-    *) echo "::error::Helm release $release is '$live_status' (an earlier install was interrupted). Run 'helm rollback $release -n $ARGOCD_NS' or uninstall it, then re-run."; exit 1 ;;
+    *) echo "::error::Helm release $release is '$live_status' (an earlier install was interrupted). Run 'helm rollback $release -n ${HELM_ENSURE_NS:-$ARGOCD_NS}' or uninstall it, then re-run."; exit 1 ;;
   esac
   for f in "$@"; do args+=(--values "$f"); done
   echo "$release: installing $chart $version (was: ${live_chart:-not installed}, ${live_status:-n/a})."
-  helm upgrade --install "$release" "$chart" --repo "$HELM_REPO" --version "$version" \
-    --namespace "$ARGOCD_NS" --create-namespace "${args[@]}" --wait --timeout 10m
+  helm upgrade --install "$release" "$chart" --repo "${HELM_ENSURE_REPO:-$HELM_REPO}" --version "$version" \
+    --namespace "${HELM_ENSURE_NS:-$ARGOCD_NS}" --create-namespace "${args[@]}" --wait --timeout 10m
 }
 
 # --- 1. Namespace and config from SSM ---------------------------------------
 kubectl create namespace "$APP_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# New API pods count as Ready only once the ALB sees them healthy (readiness
+# gate injected by the AWS Load Balancer Controller), so a rolling update never
+# removes old pods before the new ones take traffic.
+kubectl label namespace "$APP_NS" elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite >/dev/null
 
 RUNTIME_CHANGED=false
 if apply_configmap_if_changed axoview-runtime-config "$(kubectl -n "$APP_NS" create configmap axoview-runtime-config \
@@ -164,6 +176,57 @@ apply_configmap_if_changed axoview-frontend-config "$(kubectl -n "$APP_NS" creat
 
 # --- 2. Argo CD -----------------------------------------------------------------
 helm_ensure argocd argo-cd "$ARGOCD_CHART_VERSION" "$ROOT/deploy/k8s/argocd/values.yaml"
+
+# --- 2b. ALB targets: AWS Load Balancer Controller + TargetGroupBinding -------
+# The ALB (Terraform, edge.tf) sends each request to the API pod with the fewest
+# requests in flight; this keeps the pod IPs registered in its target group.
+# Only TargetGroupBinding is used: no IngressClass, no Service webhook, no
+# backend security group, and IAM allows only (de)registering targets.
+cat > "$tmp/lb-controller-cluster.yaml" <<EOF
+clusterName: $EKS_CLUSTER_NAME
+region: $AWS_REGION
+vpcId: $VPC_ID
+EOF
+HELM_ENSURE_REPO="$EKS_HELM_REPO" HELM_ENSURE_NS=kube-system \
+  helm_ensure aws-load-balancer-controller aws-load-balancer-controller "$LB_CONTROLLER_CHART_VERSION" \
+  "$ROOT/deploy/k8s/argocd/lb-controller-values.yaml" "$tmp/lb-controller-cluster.yaml"
+
+# Created here, not in Git: the target group ARN changes on every rebuild. The
+# ARN of an existing binding cannot change, so a different one is recreated.
+LIVE_TG="$(kubectl -n "$APP_NS" get targetgroupbinding axoview-api -o jsonpath='{.spec.targetGroupARN}' 2>/dev/null || true)"
+TGB_NEW=false
+if [ -z "$LIVE_TG" ]; then
+  TGB_NEW=true
+elif [ "$LIVE_TG" != "$API_TARGET_GROUP_ARN" ]; then
+  kubectl -n "$APP_NS" delete targetgroupbinding axoview-api --wait=true
+  TGB_NEW=true
+fi
+kubectl apply -f - >/dev/null <<EOF
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: axoview-api
+  namespace: $APP_NS
+spec:
+  serviceRef:
+    name: axoview-api
+    port: 80
+  targetGroupARN: $API_TARGET_GROUP_ARN
+  targetType: ip
+EOF
+echo "TargetGroupBinding axoview-api -> ${API_TARGET_GROUP_ARN##*/} (API pods as ALB targets)."
+
+# Pods created before the binding have no ALB readiness gate. Restart once so
+# every API pod has it, and wait: the rollout finishes only when the new pods
+# are healthy in the ALB target group, so traffic is flowing when this ends.
+if [ "$TGB_NEW" = true ] && kubectl -n "$APP_NS" get deployment axoview-api >/dev/null 2>&1; then
+  echo "New TargetGroupBinding: restarting the API so its pods carry the ALB readiness gate."
+  kubectl -n "$APP_NS" rollout restart deployment/axoview-api
+  if ! kubectl -n "$APP_NS" rollout status deployment/axoview-api --timeout=10m; then
+    echo "::error::API pods did not become healthy in the ALB target group ${API_TARGET_GROUP_ARN##*/} within 10 minutes. Check the controller (kubectl -n kube-system logs deploy/aws-load-balancer-controller) and the target group's health in the EC2 console."
+    exit 1
+  fi
+fi
 
 # --- 3. Registry access: ECR token minted in the cluster ------------------------
 # Repository Secret for the bundle. Created once with an empty password; the

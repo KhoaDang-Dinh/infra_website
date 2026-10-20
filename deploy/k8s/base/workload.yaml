@@ -88,20 +88,22 @@ spec:
         seccompProfile:
           type: RuntimeDefault
 ---
-# The Terraform-managed ALB targets the nodes on this fixed NodePort.
+# The Terraform-managed ALB sends traffic straight to the API pods (IP targets,
+# least outstanding requests); the AWS Load Balancer Controller's
+# TargetGroupBinding (argocd-bootstrap.sh) registers the pods behind this
+# Service. In-cluster callers (the smoke test) use the Service itself.
 apiVersion: v1
 kind: Service
 metadata:
   name: axoview-api
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: axoview-api
   ports:
     - name: http
       port: 80
       targetPort: http
-      nodePort: 30080
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

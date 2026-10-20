@@ -30,6 +30,8 @@ elif grep -qi 'BucketNotEmpty' <<<"$TEXT"; then
   HINT="A bucket still has objects or versions. The destroy workflows empty the frontend bucket, and the data bucket only with allow_data_destroy=true."
 elif grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
   HINT="Several hosted zones share the domain name. The foundation step of Apply infrastructure (global DNS) adopts the zone the domain is delegated to, removes an empty duplicate Terraform created, and publishes the zone ID the environments use; set ROUTE53_ZONE_ID if public DNS cannot tell them apart."
+elif grep -q 'DuplicateProviderException' <<<"$TEXT"; then
+  HINT="The user pool already has this identity provider, but this state does not. The step 'Adopt existing resources into state' imports a Google provider automatically when the axoview/google-oauth secret exists; re-run Apply infrastructure. For another provider, terraform import it (<pool id>:<provider name>) or delete it in the Cognito console."
 elif grep -q 'ParameterAlreadyExists' <<<"$TEXT"; then
   HINT="An SSM parameter this stack manages already exists in AWS but not in its Terraform state (state moved or lost, or an earlier run failed after creating it). Global DNS imports /axoview/global/route53_zone_id automatically; for any other parameter, run terraform import for it, or delete it if nothing else uses it, then re-run."
 elif grep -q 'route53_zone_id' <<<"$TEXT" && grep -qi 'ParameterNotFound\|couldn.t find\|not found' <<<"$TEXT"; then

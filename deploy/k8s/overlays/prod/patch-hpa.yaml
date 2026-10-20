@@ -1,0 +1,52 @@
+# Prod autoscaling for the API (applied over deploy/k8s/base/workload.yaml).
+#
+#   at least 2 pods, at most 6 (the 2 prod nodes, no node autoscaler)
+#   scale up   when the pods average 90% or more of their CPU or memory request
+#   scale down when both CPU and memory average below 65%, held for 5 minutes
+#
+# How: the target is 75% and the tolerances move each threshold away from it
+# (configurable HPA tolerance, beta since Kubernetes 1.35):
+#   scale up   above 75% x (1 + 0.2)   = 90%
+#   scale down below 75% x (1 - 0.134) = 65%
+# HPA then sizes the change to bring the average back to about 75%, so a scale
+# down only removes pods the remaining ones can absorb without crossing 90%
+# (no flapping): 3 pods scale to 2 once they average 50%.
+# CPU or memory: HPA uses whichever metric asks for more pods, so either one
+# at 90% scales up, and a scale down needs both below 65%.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: axoview-api
+spec:
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 75
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleUp:
+      tolerance: "0.2"
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      tolerance: "0.134"
+      stabilizationWindowSeconds: 300
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60

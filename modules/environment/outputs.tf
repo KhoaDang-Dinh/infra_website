@@ -66,3 +66,13 @@ output "traffic_athena_workgroup" {
 output "traffic_logs_bucket" {
   value = aws_s3_bucket.traffic.bucket
 }
+
+output "google_sign_in_enabled" {
+  description = "True once the shared Secrets Manager secret <project>/google-oauth exists (google_sign_in.tf)."
+  value       = local.google_enabled
+}
+
+output "google_redirect_uri" {
+  description = "Authorized redirect URI for the Google Cloud OAuth client used by Cognito."
+  value       = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com/oauth2/idpresponse"
+}

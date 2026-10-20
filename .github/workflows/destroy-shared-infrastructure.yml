@@ -24,8 +24,9 @@ name: Destroy shared infrastructure
 #                   global DNS, then bootstrap.
 #
 # Kept: your TF_CONFIG_S3_URI bucket (tfvars, applied records, the foundation's
-# empty state files), the hosted zone unless destroy_dns_zone, the EC2 runner
-# and its role. Rebuild with Apply infrastructure.
+# empty state files), the hosted zone unless destroy_dns_zone, the Google
+# sign-in secret unless delete_google_oauth_secret, the EC2 runner and its role.
+# Rebuild with Apply infrastructure.
 
 on:
   workflow_dispatch:
@@ -36,6 +37,11 @@ on:
         type: string
       destroy_dns_zone:
         description: Also delete the Route 53 hosted zone (the registrar nameservers stop working)
+        required: false
+        default: false
+        type: boolean
+      delete_google_oauth_secret:
+        description: Also delete the Google sign-in secret (axoview/google-oauth). Kept by default, so the next apply reuses it without GitHub secrets
         required: false
         default: false
         type: boolean
@@ -193,6 +199,7 @@ jobs:
         env:
           ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
           DESTROY_DNS_ZONE: ${{ inputs.destroy_dns_zone }}
+          DELETE_GOOGLE_OAUTH_SECRET: ${{ inputs.delete_google_oauth_secret }}
         run: bash .github/scripts/foundation.sh destroy
 
       - name: Summary

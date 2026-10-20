@@ -9,8 +9,9 @@
 # an in-cluster controller create AWS resources (an Ingress or Gateway, a
 # LoadBalancer Service, a PersistentVolumeClaim) is invisible to Terraform and
 # leaves ENIs, security groups, load balancers or volumes behind; the VPC then
-# cannot be deleted. The API is exposed through the Terraform-owned ALB on a
-# NodePort instead, so none of these are needed.
+# cannot be deleted. The API is exposed through the Terraform-owned ALB, whose
+# target group the load balancer controller only fills with pod IPs
+# (TargetGroupBinding), so none of these are needed.
 #
 # --require-pinned: the API image and the frontend image (the publish Job's
 # init container) must be ECR release images (tag dev-<sha> / master-<sha>, or

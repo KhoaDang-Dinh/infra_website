@@ -14,11 +14,10 @@ CloudFront
   v                             v
 private S3                    ALB :443
                                 |
-                                | HTTP NodePort 30080
-                                v
-                           EKS Service
-                            /       \
-                         API pod   API pod
+                                | HTTP :3001 to pod IPs, least
+                                | outstanding requests (target group
+                                v  filled by TargetGroupBinding)
+                         API pod   API pod  ...
                             \       /
                              +-----+
                                |

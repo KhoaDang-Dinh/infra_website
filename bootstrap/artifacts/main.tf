@@ -648,6 +648,24 @@ data "aws_iam_policy_document" "runner_discovery" {
     ]
   }
 
+  # The Google sign-in client: Apply infrastructure copies the GitHub secrets
+  # into it, Destroy shared infrastructure deletes it only when asked
+  # (.github/scripts/foundation.sh). This one secret only.
+  statement {
+    sid    = "ManageGoogleOAuthSecret"
+    effect = "Allow"
+    actions = [
+      "secretsmanager:CreateSecret",
+      "secretsmanager:DeleteSecret",
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:RestoreSecret",
+      "secretsmanager:TagResource",
+    ]
+    resources = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${var.project_name}/google-oauth-*"]
+  }
+
   # Lets Apply infrastructure confirm the roles named in the contract still
   # exist before skipping bootstrap. Read-only.
   statement {
