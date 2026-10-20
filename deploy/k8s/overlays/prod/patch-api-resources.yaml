@@ -1,0 +1,21 @@
+# Prod API pods reserve exactly what they may use (requests = limits): the
+# autoscaler measures % of the request, and CloudWatch Container Insights
+# reports % of the limit, so with both equal the dashboard shows the same
+# number the autoscaler acts on. 6 pods x (250m, 384Mi) fit the 2 t3.medium
+# nodes next to the system pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: axoview-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: 250m
+              memory: 384Mi

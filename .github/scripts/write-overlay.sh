@@ -23,13 +23,31 @@ for tag in "$API_TAG" "$FRONTEND_TAG"; do
 done
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-cat > "$ROOT/deploy/k8s/overlays/$ENV_NAME/kustomization.yaml" <<YAML
+OVERLAY_DIR="$ROOT/deploy/k8s/overlays/$ENV_NAME"
+
+# Environment-specific settings live next to the pin as patch-*.yaml files
+# (prod: autoscaling and pod size). Rewriting the pin must keep them.
+PATCHES=""
+for patch in "$OVERLAY_DIR"/patch-*.yaml; do
+  [ -e "$patch" ] || continue
+  PATCHES="$PATCHES  - path: ${patch##*/}
+"
+done
+if [ -n "$PATCHES" ]; then
+  PATCHES="
+# Prod-only settings (autoscaling, pod size). write-overlay.sh lists every
+# patch-*.yaml here, so promotions keep them.
+patches:
+$PATCHES"
+fi
+
+cat > "$OVERLAY_DIR/kustomization.yaml" <<YAML
 # Release pin for $ENV_NAME, published as axoview-deploy:$ENV_NAME and synced by
 # Argo CD in the $ENV_NAME cluster. Written by the Promote dev to prod workflow
 # (a pull request to main); revert that PR to roll back.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-
+$PATCHES
 resources:
   - ../../base
 

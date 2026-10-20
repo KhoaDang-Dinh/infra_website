@@ -8,6 +8,8 @@
 #   axoview/axoview-frontend-publisher   Argo CD sync Job: copies the frontend
 #                                        image's files to the bucket and
 #                                        invalidates CloudFront
+#   kube-system/aws-load-balancer-controller  registers the API pods in the
+#                                        ALB's target group (TargetGroupBinding)
 #
 # Associations are plain AWS resources: they need neither the namespace nor
 # the service account to exist, and are deleted with the cluster.
@@ -148,6 +150,64 @@ resource "aws_eks_pod_identity_association" "frontend_publisher" {
   namespace       = "axoview"
   service_account = "axoview-frontend-publisher"
   role_arn        = aws_iam_role.frontend_publisher.arn
+
+  depends_on = [aws_eks_addon.pod_identity]
+}
+
+# AWS Load Balancer Controller (kube-system/aws-load-balancer-controller,
+# installed by argocd-bootstrap.sh): only its TargetGroupBinding feature is
+# used, to keep the API pod IPs registered in the Terraform-owned target group
+# (edge.tf). It may read load balancer and network state and register targets
+# in that one group; it has no permission to create or change load balancers,
+# target groups, listeners or security groups, so nothing it does can leave AWS
+# resources behind that block a destroy.
+resource "aws_iam_role" "lb_controller" {
+  name               = "${local.name}-lb-controller"
+  assume_role_policy = local.pod_identity_trust
+}
+
+resource "aws_iam_role_policy" "lb_controller" {
+  name = "${local.name}-lb-controller-targets"
+  role = aws_iam_role.lb_controller.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "ReadLoadBalancingAndNetwork"
+        Effect = "Allow"
+        Action = [
+          "ec2:DescribeAvailabilityZones",
+          "ec2:DescribeInstances",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeTags",
+          "ec2:DescribeVpcs",
+          "elasticloadbalancing:DescribeListeners",
+          "elasticloadbalancing:DescribeLoadBalancers",
+          "elasticloadbalancing:DescribeTags",
+          "elasticloadbalancing:DescribeTargetGroupAttributes",
+          "elasticloadbalancing:DescribeTargetGroups",
+          "elasticloadbalancing:DescribeTargetHealth",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "RegisterApiPods"
+        Effect   = "Allow"
+        Action   = ["elasticloadbalancing:RegisterTargets", "elasticloadbalancing:DeregisterTargets"]
+        Resource = aws_lb_target_group.api_pods.arn
+      },
+    ]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "lb_controller" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "kube-system"
+  service_account = "aws-load-balancer-controller"
+  role_arn        = aws_iam_role.lb_controller.arn
 
   depends_on = [aws_eks_addon.pod_identity]
 }

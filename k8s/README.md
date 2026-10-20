@@ -1,6 +1,6 @@
 # Kubernetes runtime
 
-The ALB created by Terraform targets the managed node group's instances on NodePort `30080`. Kubernetes routes that NodePort to the `axoview-api` Service and two or more API pods.
+Superseded by `deploy/k8s` (synced by Argo CD). The ALB created by Terraform now targets the API pods directly (IP targets, least outstanding requests), registered by the AWS Load Balancer Controller's TargetGroupBinding; see `docs/gitops.md`.
 
 The template deliberately keeps:
 

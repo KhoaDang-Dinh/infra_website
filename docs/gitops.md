@@ -50,12 +50,14 @@ bundle's version back. The HPA's replica count is the exception (ignored on purp
 
 | Thing | Source | Why |
 |---|---|---|
-| Deployment, Service (NodePort 30080), HPA, smoke-test and frontend-publish Jobs | `deploy/k8s/base` | the workload |
+| Deployment, Service (ClusterIP), HPA, smoke-test and frontend-publish Jobs | `deploy/k8s/base` | the workload |
+| ALB targets | Terraform target group `axoview-<env>-api-pods` (IP targets, least outstanding requests) + TargetGroupBinding `axoview/axoview-api` and the AWS Load Balancer Controller (chart 3.6.0, `deploy/k8s/argocd/lb-controller-values.yaml`), both from `argocd-bootstrap.sh` | each request goes to the API pod with the fewest in flight; the controller can only (de)register targets |
 | Prod image pins | `deploy/k8s/overlays/prod` (Git, via promotion PR) | the prod release |
 | Dev image pins | the dev Application, written by Image Updater | follows ECR; re-pinned after a rebuild |
 | Deploy bundles | ECR `axoview-deploy` (`dev`, `prod` move; `<env>-<sha>` kept) | what Argo CD pulls |
 | `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild |
 | Sign-in and cloud workspaces (`AUTH_MODE=cognito`, S3/DynamoDB storage) | `axoview-runtime-config`, switched by `ACCOUNTS` in `argocd-bootstrap.sh`: on for dev, off for prod unless the repository variable `PROD_ACCOUNTS=on` (`DEV_ACCOUNTS` overrides dev) | prod only turns it on once it runs an Axoview build with Cognito support; older builds reject `AUTH_MODE=cognito` |
+| Prod autoscaling and pod size | `deploy/k8s/overlays/prod/patch-hpa.yaml`, `patch-api-resources.yaml` (kept by `write-overlay.sh` on every promotion): 2-6 pods, up when CPU or memory averages 90% of the request, down after 5 minutes below 65% | dev keeps the base HPA (2-6, CPU 60%) |
 | Release tracking (rollout, rollback, restart, failed sync, running version) | `deploy/k8s/base/release-report.yaml` + `.py`: PostSync and SyncFail hooks plus a 6-hourly heartbeat log one `axoview_release` line each; the `<cluster>-observability` CloudWatch dashboard shows "Running now", the history and releases per day | read-only RBAC, logs only, no AWS access |
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
 | Image Updater (dev only) | chart `argocd-image-updater` 1.3.2 (v1.3.1), `deploy/k8s/argocd/image-updater-values.yaml` | same |
