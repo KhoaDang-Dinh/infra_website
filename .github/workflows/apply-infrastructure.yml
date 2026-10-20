@@ -249,6 +249,13 @@ jobs:
       - name: Set deployment role
         run: echo "TF_VAR_deployment_role_arn=${{ steps.stack.outputs.deploy_role }}" >> "$GITHUB_ENV"
 
+      # Imports resources that exist in AWS but not in this state (e.g. a Google
+      # identity provider added in the Cognito console), so plan updates them
+      # instead of failing to create them. A no-op once they are in state.
+      - name: Adopt existing resources into state
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/adopt-existing.sh"
+
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
