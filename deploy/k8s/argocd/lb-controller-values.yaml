@@ -16,8 +16,21 @@ serviceAccount:
   name: aws-load-balancer-controller
 
 # Two replicas: the controller's webhook adds the readiness gate to new API
-# pods, so pod creation in the axoview namespace depends on it being up.
+# pods, so pod creation in the axoview namespace depends on it being up, and a
+# new API pod only turns Ready once the controller registers it in the ALB.
 replicaCount: 2
+
+# One replica per zone, so losing a zone never stops replacement API pods from
+# being registered (and becoming Ready).
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: aws-load-balancer-controller
+podDisruptionBudget:
+  maxUnavailable: 1
 
 # No IngressClass: an Ingress is never turned into an ALB (and
 # check-k8s-manifests.sh rejects Ingresses anyway).

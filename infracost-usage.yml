@@ -1,0 +1,48 @@
+# Usage assumptions for Infracost (infracost.yml, plan-cost.sh): what each
+# usage-priced resource handles in a month at today's traffic (a pet project
+# with a handful of users). Raise them when traffic grows; the estimate is only
+# as good as these numbers. Per environment.
+version: 0.1
+
+resource_type_default_usage:
+  aws_nat_gateway:
+    monthly_data_processed_gb: 10        # image pulls, AWS API calls, OS updates
+
+  aws_lb:
+    new_connections: 1                   # per second
+    active_connections: 1                # per second
+    processed_bytes_gb: 0.01             # per hour
+    rule_evaluations: 1                  # per second
+
+  aws_cloudfront_distribution:
+    monthly_data_transfer_to_internet_gb:
+      asia_pacific: 5
+      us: 1
+      europe: 1
+    monthly_https_requests:
+      asia_pacific: 200000
+      us: 20000
+      europe: 20000
+
+  aws_wafv2_web_acl:
+    monthly_requests: 200000
+
+  aws_cloudwatch_log_group:
+    storage_gb: 2
+    monthly_data_ingested_gb: 2
+    monthly_data_scanned_gb: 5
+
+  aws_lambda_function:
+    monthly_requests: 1000               # Cognito pre sign-up
+    request_duration_ms: 200
+
+  aws_dynamodb_table:
+    monthly_write_request_units: 100000
+    monthly_read_request_units: 500000
+    storage_gb: 1
+
+  aws_s3_bucket:
+    standard:
+      storage_gb: 5
+      monthly_tier_1_requests: 20000
+      monthly_tier_2_requests: 200000

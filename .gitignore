@@ -17,3 +17,4 @@ bootstrap/artifacts/backend_s3.tf
 
 # Python bytecode (tests import scripts such as deploy/k8s/base/release-report.py).
 __pycache__/
+.infracost/

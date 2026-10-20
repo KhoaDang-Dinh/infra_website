@@ -15,6 +15,38 @@ on:
         required: false
         default: ""
         type: string
+      # Migration control (docs/breaking-changes.md).
+      migration_mode:
+        description: "safe: refuse to delete or replace ALB, CloudFront, Cognito, DynamoDB, buckets, cluster, VPC. plan-only: show plan, cost and risks, change nothing. allow-replace: allow the addresses below"
+        required: false
+        default: safe
+        type: choice
+        options:
+          - safe
+          - plan-only
+          - allow-replace
+      allow_replace:
+        description: "allow-replace only: addresses that may be deleted or replaced, as the migration guard prints them (comma separated)"
+        required: false
+        default: ""
+        type: string
+      api_canary_image:
+        description: "Canary: backend tag for one canary API pod (prod: master-<full sha>). Deploy at weight 0; leave empty to keep it"
+        required: false
+        default: ""
+        type: string
+      api_canary_weight:
+        description: "Canary: % of /api sent to the canary pod. 0 = all to stable and the canary is removed (unless an image is set)"
+        required: false
+        default: "0"
+        type: choice
+        options:
+          - "0"
+          - "5"
+          - "10"
+          - "25"
+          - "50"
+          - "100"
 
 permissions:
   contents: read
@@ -30,8 +62,20 @@ jobs:
     runs-on: self-hosted
     outputs:
       deploy_role: ${{ steps.stack.outputs.deploy_role }}
+      applied: ${{ steps.apply.outputs.applied }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
+      # Migration control: plan-guard.sh, canary-precheck.sh, the listener weight.
+      MIGRATION_MODE: ${{ inputs.migration_mode || 'safe' }}
+      ALLOW_REPLACE: ${{ inputs.allow_replace }}
+      API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
+      API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || '0' }}
+      TF_VAR_api_canary_weight: ${{ inputs.api_canary_weight || '0' }}
+      # Optional: where the CloudWatch alarms email (modules/environment/alarms.tf).
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      # Optional (free key from infracost.io): prices the plan. Without it the
+      # cost step is skipped.
+      INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
       # Optional: force which existing hosted zone the foundation's global DNS adopts.
       ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
@@ -258,23 +302,55 @@ jobs:
 
       # Ordering fixes Terraform cannot express (e.g. move the ALB listener to
       # the pod target group before the old group is deleted). No-op when done.
+      # They change AWS, so plan-only skips them.
       - name: Pre-apply migrations
+        if: env.MIGRATION_MODE != 'plan-only'
         working-directory: ${{ steps.stack.outputs.dir }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/pre-apply-migrations.sh"
+
+      # A new canary image only at weight 0; weight above 0 only with a healthy
+      # canary in the ALB (docs/breaking-changes.md).
+      - name: Check canary inputs
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/canary-precheck.sh"
 
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -out=tfplan
 
+      # Refuses deletes and replacements of protected resources unless
+      # migration_mode allows them; reports them in plan-only.
+      - name: Migration guard
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/plan-guard.sh" tfplan
+
+      - name: Set up Infracost
+        if: env.INFRACOST_API_KEY != ''
+        uses: infracost/actions/setup@v3
+        with:
+          version: v0.10.43
+
+      # Monthly cost before and after this plan (usage assumptions in
+      # infracost-usage.yml). Informational: never fails the apply.
+      - name: Cost of this plan
+        if: env.INFRACOST_API_KEY != ''
+        continue-on-error: true
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/plan-cost.sh" tfplan
+
       - name: Terraform apply
+        id: apply
+        if: env.MIGRATION_MODE != 'plan-only'
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
+          echo "applied=true" >> "$GITHUB_OUTPUT"
 
       # The bundle Argo CD deploys (deploy/k8s for this target, OCI in ECR), so
       # a new or rebuilt environment has one before the argocd job runs.
       - name: Publish deploy bundle
+        if: steps.apply.outputs.applied == 'true'
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
@@ -283,7 +359,7 @@ jobs:
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
       - name: Save applied Terraform config to S3
-        if: ${{ env.TF_CONFIG_S3_URI != '' }}
+        if: ${{ env.TF_CONFIG_S3_URI != '' && steps.apply.outputs.applied == 'true' }}
         working-directory: ${{ steps.stack.outputs.dir }}
         shell: bash
         env:
@@ -299,6 +375,7 @@ jobs:
           printf -- '- Applied inputs saved to `%s`\n' "$DEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Outputs
+        if: steps.apply.outputs.applied == 'true'
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform output
 
@@ -309,6 +386,8 @@ jobs:
   # the deployer role trusts (the Terraform role has no cluster access).
   argocd:
     needs: apply
+    # Not after plan-only (nothing was applied).
+    if: needs.apply.outputs.applied == 'true'
     runs-on: ubuntu-latest
     environment: ${{ inputs.target }}
     permissions:
@@ -342,6 +421,9 @@ jobs:
           # Optional on/off override for Cognito sign-in and cloud workspaces;
           # unset = on for dev, off for prod (argocd-bootstrap.sh).
           ACCOUNTS: ${{ inputs.target == 'prod' && vars.PROD_ACCOUNTS || vars.DEV_ACCOUNTS }}
+          # API canary (section 2c of the script); the apply job checked them.
+          API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
+          API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || '0' }}
         # No keys: Argo CD pulls its bundle from ECR with a token minted in the
         # cluster through Pod Identity, and Image Updater writes to Argo CD.
         run: .github/scripts/argocd-bootstrap.sh

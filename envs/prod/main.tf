@@ -45,7 +45,10 @@ module "environment" {
   ecr_repository_name  = var.ecr_repository_name
   release_sha          = var.release_sha
   kubernetes_version   = var.kubernetes_version
+  api_canary_weight    = var.api_canary_weight
+  alert_email          = var.alert_email
 
   nat_gateway_enabled   = true
+  nat_gateway_per_az    = true # survives an AZ failure (docs/observability.md)
   viewer_access_control = "NONE"
 }

@@ -39,6 +39,36 @@ spec:
         app: axoview-api
     spec:
       serviceAccountName: axoview-api
+      # Survive one AZ failure: API pods are spread over the zones (hard rule,
+      # so a zone loss never takes every pod), then over nodes (best effort).
+      # Honor: a dead zone's tainted nodes do not count, so the remaining zone
+      # can still take all the pods.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: axoview-api
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: axoview-api
+      # Move pods off a node that stopped answering after 30s instead of the
+      # default 5 minutes. The ALB already stops sending them traffic after 3
+      # failed health checks (30s); this brings the pod count back sooner.
+      tolerations:
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
       containers:
         - name: api
           image: axoview-api
@@ -126,3 +156,14 @@ spec:
         target:
           type: Utilization
           averageUtilization: 60
+---
+# A node drain or upgrade never evicts every API pod at once.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: axoview-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: axoview-api

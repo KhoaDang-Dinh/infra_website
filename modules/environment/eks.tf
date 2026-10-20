@@ -272,11 +272,13 @@ resource "aws_cloudwatch_dashboard" "observability" {
       {
         type = "metric", x = 0, y = 24, width = 12, height = 6
         properties = {
-          title  = "ALB requests per API pod (least outstanding requests keeps these close)", view = "timeSeries"
+          title  = "ALB requests per API pod (least outstanding requests keeps these close), canary requests and 5xx", view = "timeSeries"
           region = var.aws_region, period = 60, stat = "Sum"
           metrics = [
             ["AWS/ApplicationELB", "RequestCountPerTarget", "TargetGroup", aws_lb_target_group.api_pods.arn_suffix, { label = "requests per pod" }],
             ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "TargetGroup", aws_lb_target_group.api_pods.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "5xx from pods" }],
+            ["AWS/ApplicationELB", "RequestCount", "TargetGroup", aws_lb_target_group.api_canary.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "canary requests" }],
+            ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "TargetGroup", aws_lb_target_group.api_canary.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "5xx from canary" }],
           ]
         }
       },
@@ -288,6 +290,8 @@ resource "aws_cloudwatch_dashboard" "observability" {
           metrics = [
             ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", aws_lb_target_group.api_pods.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "healthy pods", stat = "Minimum" }],
             ["AWS/ApplicationELB", "TargetResponseTime", "TargetGroup", aws_lb_target_group.api_pods.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "p95 response (s)", stat = "p95", yAxis = "right" }],
+            ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", aws_lb_target_group.api_canary.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "healthy canary pods", stat = "Minimum" }],
+            ["AWS/ApplicationELB", "TargetResponseTime", "TargetGroup", aws_lb_target_group.api_canary.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, { label = "canary p95 response (s)", stat = "p95", yAxis = "right" }],
           ]
         }
       },
@@ -334,7 +338,36 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "log", x = 0, y = 42, width = 24, height = 10
+        type = "alarm", x = 0, y = 42, width = 12, height = 6
+        properties = {
+          title = "Alarms (modules/environment/alarms.tf)"
+          alarms = concat(
+            [
+              aws_cloudwatch_metric_alarm.api_down.arn,
+              aws_cloudwatch_metric_alarm.api_degraded.arn,
+              aws_cloudwatch_metric_alarm.api_5xx_rate.arn,
+              aws_cloudwatch_metric_alarm.api_latency.arn,
+              aws_cloudwatch_metric_alarm.nodes_below_minimum.arn,
+              aws_cloudwatch_metric_alarm.nodes_failed.arn,
+            ],
+            [for alarm in aws_cloudwatch_metric_alarm.api_zone : alarm.arn],
+            aws_cloudwatch_metric_alarm.nat_errors[*].arn,
+          )
+        }
+      },
+      {
+        type = "metric", x = 12, y = 42, width = 12, height = 6
+        properties = {
+          title  = "Healthy API pods per AZ (one line at 0 = that AZ is down or pods are not spread)", view = "timeSeries"
+          region = var.aws_region, period = 60, stat = "Minimum"
+          metrics = [
+            for az in local.azs :
+            ["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", aws_lb_target_group.api_pods.arn_suffix, "LoadBalancer", aws_lb.api.arn_suffix, "AvailabilityZone", az, { label = az }]
+          ]
+        }
+      },
+      {
+        type = "log", x = 0, y = 48, width = 24, height = 10
         properties = {
           title  = "Axoview and Argo CD container logs", view = "table"
           region = var.aws_region
