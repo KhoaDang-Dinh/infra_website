@@ -4,5 +4,11 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
+# Prod-only settings (autoscaling, pod size). write-overlay.sh lists every
+# patch-*.yaml here, so promotions keep them.
+patches:
+  - path: patch-api-resources.yaml
+  - path: patch-hpa.yaml
+
 resources:
   - ../../base
