@@ -24,7 +24,7 @@ Application source lives in `KhoaDang-Dinh/axoview`. This repository owns cloud 
                   public ALB              public ALB
              CloudFront-only SG      CloudFront-only SG
                        |                       |
-                  NodePort 30080          NodePort 30080
+              pod IPs, least busy     pod IPs, least busy
                        |                       |
                   private EKS              private EKS
                   Spot nodes            On-Demand nodes

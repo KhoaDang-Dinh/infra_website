@@ -11,6 +11,8 @@ locals {
     cognito_client_id          = aws_cognito_user_pool_client.spa.id
     cognito_issuer             = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
     cognito_domain             = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
+    api_target_group_arn       = aws_lb_target_group.api_pods.arn
+    vpc_id                     = aws_vpc.this.id
     cognito_identity_providers = join(",", local.identity_providers)
   }
 }

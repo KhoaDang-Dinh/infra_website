@@ -1,0 +1,43 @@
+# Helm values for the aws-load-balancer-controller chart (eks-charts), installed
+# in kube-system by .github/scripts/argocd-bootstrap.sh (version pinned there;
+# clusterName, region and vpcId are added at install time).
+#
+# Only its TargetGroupBinding feature is used: it keeps the API pod IPs
+# registered in the ALB target group Terraform owns (modules/environment/edge.tf),
+# so the ALB can send each request to the least busy pod. Everything that would
+# make it create AWS resources is off, and its IAM role (gitops.tf) cannot
+# create any either, so a destroy is never blocked by something it made.
+#
+# AWS access: EKS Pod Identity for kube-system/aws-load-balancer-controller
+# (role <project>-<env>-lb-controller).
+
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller
+
+# Two replicas: the controller's webhook adds the readiness gate to new API
+# pods, so pod creation in the axoview namespace depends on it being up.
+replicaCount: 2
+
+# No IngressClass: an Ingress is never turned into an ALB (and
+# check-k8s-manifests.sh rejects Ingresses anyway).
+createIngressClassResource: false
+# Never turn a type LoadBalancer Service into an NLB.
+enableServiceMutatorWebhook: false
+# Never create a shared backend security group (the ALB's rules are Terraform's).
+enableBackendSecurityGroup: false
+# Only ALB features for Ingresses; nothing here uses them.
+enableShield: false
+enableWaf: false
+enableWafv2: false
+
+defaultTargetType: ip
+# New API pods are Ready only once healthy in the target group.
+enablePodReadinessGateInject: true
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

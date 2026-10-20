@@ -78,22 +78,24 @@ resource "aws_security_group" "alb" {
   }
 
   egress {
-    description     = "API NodePort"
-    from_port       = 30080
-    to_port         = 30080
+    description     = "API pods (IP targets, container port)"
+    from_port       = 3001
+    to_port         = 3001
     protocol        = "tcp"
     security_groups = [aws_eks_cluster.this.vpc_config[0].cluster_security_group_id]
   }
 }
 
-resource "aws_security_group_rule" "nodes_from_alb" {
+# Pods use the node ENIs' security group (VPC CNI), so this rule lets the ALB
+# reach every API pod directly.
+resource "aws_security_group_rule" "pods_from_alb" {
   type                     = "ingress"
   security_group_id        = aws_eks_cluster.this.vpc_config[0].cluster_security_group_id
   source_security_group_id = aws_security_group.alb.id
-  from_port                = 30080
-  to_port                  = 30080
+  from_port                = 3001
+  to_port                  = 3001
   protocol                 = "tcp"
-  description              = "ALB to Axoview API NodePort"
+  description              = "ALB to Axoview API pods"
 }
 
 resource "aws_lb" "api" {
@@ -107,12 +109,24 @@ resource "aws_lb" "api" {
   enable_deletion_protection = var.environment == "prod"
 }
 
-resource "aws_lb_target_group" "api" {
-  name        = substr("${local.name}-api", 0, 32)
-  port        = 30080
+# The ALB sends each request to the API pod with the fewest requests in flight
+# (least outstanding requests). That needs the pods themselves as targets
+# (target_type ip): with node targets, kube-proxy would pick a pod at random
+# behind the ALB's choice. The AWS Load Balancer Controller keeps the pod IPs
+# registered through a TargetGroupBinding (argocd-bootstrap.sh); it may only
+# register and deregister targets in this group (gitops.tf), never create load
+# balancers or security groups.
+resource "aws_lb_target_group" "api_pods" {
+  name        = substr("${local.name}-api-pods", 0, 32)
+  port        = 3001
   protocol    = "HTTP"
   vpc_id      = aws_vpc.this.id
-  target_type = "instance"
+  target_type = "ip"
+
+  load_balancing_algorithm_type = "least_outstanding_requests"
+  # A terminating pod stops getting new requests at once; 30s lets requests
+  # in flight finish (the default 300s would slow every rollout).
+  deregistration_delay = 30
 
   health_check {
     enabled             = true
@@ -121,18 +135,10 @@ resource "aws_lb_target_group" "api" {
     protocol            = "HTTP"
     healthy_threshold   = 2
     unhealthy_threshold = 3
-    interval            = 30
+    interval            = 10
     timeout             = 5
     matcher             = "200"
   }
-}
-
-# An EKS managed node group always has exactly one Auto Scaling group. Its
-# name is only known after the node group exists, so it cannot drive
-# for_each keys (that fails every first plan); attach it directly.
-resource "aws_autoscaling_attachment" "api" {
-  autoscaling_group_name = aws_eks_node_group.this.resources[0].autoscaling_groups[0].name
-  lb_target_group_arn    = aws_lb_target_group.api.arn
 }
 
 resource "aws_acm_certificate" "alb" {
@@ -192,7 +198,7 @@ resource "aws_lb_listener" "https" {
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.api.arn
+    target_group_arn = aws_lb_target_group.api_pods.arn
   }
 }
 

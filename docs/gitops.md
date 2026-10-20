@@ -50,7 +50,8 @@ bundle's version back. The HPA's replica count is the exception (ignored on purp
 
 | Thing | Source | Why |
 |---|---|---|
-| Deployment, Service (NodePort 30080), HPA, smoke-test and frontend-publish Jobs | `deploy/k8s/base` | the workload |
+| Deployment, Service (ClusterIP), HPA, smoke-test and frontend-publish Jobs | `deploy/k8s/base` | the workload |
+| ALB targets | Terraform target group `axoview-<env>-api-pods` (IP targets, least outstanding requests) + TargetGroupBinding `axoview/axoview-api` and the AWS Load Balancer Controller (chart 3.6.0, `deploy/k8s/argocd/lb-controller-values.yaml`), both from `argocd-bootstrap.sh` | each request goes to the API pod with the fewest in flight; the controller can only (de)register targets |
 | Prod image pins | `deploy/k8s/overlays/prod` (Git, via promotion PR) | the prod release |
 | Dev image pins | the dev Application, written by Image Updater | follows ECR; re-pinned after a rebuild |
 | Deploy bundles | ECR `axoview-deploy` (`dev`, `prod` move; `<env>-<sha>` kept) | what Argo CD pulls |
