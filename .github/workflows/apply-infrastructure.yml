@@ -146,6 +146,11 @@ jobs:
       # each layer is skipped when its marker says it is current.
       - name: Build foundation (bootstrap, global DNS)
         shell: bash
+        env:
+          # Optional. When set, copied into Secrets Manager axoview/google-oauth
+          # (Google sign-in); when unset, whatever is stored there is kept.
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         run: bash .github/scripts/foundation.sh apply
 
       - name: Discover bootstrap contract from SSM

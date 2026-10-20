@@ -34,6 +34,8 @@
 #   ECR_DEPLOY_REPOSITORY, PUBLIC_BASE_URL, DATA_BUCKET, DYNAMODB_TABLE,
 #   COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_ISSUER, FRONTEND_BUCKET,
 #   CLOUDFRONT_DISTRIBUTION_ID; COGNITO_DOMAIN while ACCOUNTS is on.
+#   COGNITO_IDENTITY_PROVIDERS (optional, e.g. COGNITO,Google): the sign-in
+#   methods on the app client; the app shows one button per provider.
 #   ACCOUNTS (optional): on = Cognito sign-in and cloud workspaces (the API runs
 #   with AUTH_MODE=cognito and S3/DynamoDB storage); off = no sign-in, no server
 #   storage. Default: on for dev, off for prod until prod runs an Axoview build
@@ -71,6 +73,7 @@ if [ "$ACCOUNTS" = on ]; then
   ACCOUNT_SETTINGS=(
     --from-literal=AUTH_MODE=cognito
     --from-literal=COGNITO_DOMAIN="$COGNITO_DOMAIN"
+    --from-literal=COGNITO_IDENTITY_PROVIDERS="${COGNITO_IDENTITY_PROVIDERS:-COGNITO}"
     --from-literal=ENABLE_SERVER_STORAGE=true
     --from-literal=STORAGE_ADAPTER=aws
   )

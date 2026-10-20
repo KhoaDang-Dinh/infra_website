@@ -18,6 +18,13 @@
 # never taken for a complete layer and the next Apply resumes from the state.
 # Build and teardown share the same state, backend and inputs.
 #
+# Shared secret: the Google sign-in client (Secrets Manager axoview/google-oauth,
+# read by every environment's Terraform). apply copies the GitHub secrets
+# GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET into it when they are set
+# and otherwise keeps whatever is stored; destroy deletes it only with
+# DELETE_GOOGLE_OAUTH_SECRET=true, so a later apply can reuse it with no GitHub
+# secrets at all.
+#
 # Needs AWS_REGION and TF_CONFIG_S3_URI (ROOT_DOMAIN unless <uri>/global.tfvars
 # sets root_domain; optional ROUTE53_ZONE_ID, and DESTROY_DNS_ZONE for destroy).
 # Runs from the repository root.
@@ -688,11 +695,101 @@ destroy_planned() {
 }
 
 # ---------------------------------------------------------------------------
+# Google sign-in client secret (not Terraform: it must be able to outlive the
+# foundation, and Terraform never needs to own its value).
+# ---------------------------------------------------------------------------
+GOOGLE_SECRET_NAME="axoview/google-oauth"
+
+# google_secret_state: prints present, deleted (scheduled for deletion) or absent.
+google_secret_state() {
+  local out
+  if out="$(aws secretsmanager describe-secret --secret-id "$GOOGLE_SECRET_NAME" \
+      --region "$AWS_REGION" --query DeletedDate --output text 2>&1)"; then
+    if [ -n "$out" ] && [ "$out" != "None" ]; then echo deleted; else echo present; fi
+  elif grep -q ResourceNotFoundException <<<"$out"; then
+    echo absent
+  else
+    echo "::error::Cannot read Secrets Manager secret $GOOGLE_SECRET_NAME: $(tr '\n' ' ' <<<"$out")" >&2
+    return 1
+  fi
+}
+
+sync_google_oauth_secret() {
+  local id="${GOOGLE_OAUTH_CLIENT_ID:-}" secret="${GOOGLE_OAUTH_CLIENT_SECRET:-}" state file current
+  state="$(google_secret_state)"
+
+  if [ -z "$id" ] && [ -z "$secret" ]; then
+    case "$state" in
+      present) echo "Google sign-in: no GitHub secrets set; keeping the stored $GOOGLE_SECRET_NAME." ;;
+      deleted) echo "::warning::Secrets Manager secret $GOOGLE_SECRET_NAME is scheduled for deletion, so Google sign-in turns off. Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET to restore it." ;;
+      *) echo "Google sign-in: off (no GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET and no stored $GOOGLE_SECRET_NAME)." ;;
+    esac
+    return 0
+  fi
+  if [ -z "$id" ] || [ -z "$secret" ]; then
+    echo "::error::Set both GitHub secrets GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET, or neither."
+    exit 1
+  fi
+  case "$id" in
+    *.apps.googleusercontent.com) ;;
+    *) echo "::error::GOOGLE_OAUTH_CLIENT_ID should end in .apps.googleusercontent.com (a Google Cloud OAuth client of type Web application)."; exit 1 ;;
+  esac
+
+  # The value goes through a private file, never a command-line argument.
+  file="$(mktemp)"
+  # shellcheck disable=SC2064  # expand now: $file is local to this function
+  trap "rm -f '$file'" EXIT
+  chmod 600 "$file"
+  jq -n --arg id "$id" --arg secret "$secret" '{client_id: $id, client_secret: $secret}' > "$file"
+
+  if [ "$state" = "deleted" ]; then
+    aws secretsmanager restore-secret --secret-id "$GOOGLE_SECRET_NAME" --region "$AWS_REGION" >/dev/null
+    state=present
+  fi
+  if [ "$state" = "absent" ]; then
+    aws secretsmanager create-secret --name "$GOOGLE_SECRET_NAME" --region "$AWS_REGION" \
+      --description "Google OAuth client for Axoview sign-in (Cognito). Written by Apply infrastructure from GitHub secrets." \
+      --tags Key=project,Value=axoview --secret-string "file://$file" >/dev/null
+    echo "Google sign-in: stored the GitHub secrets in $GOOGLE_SECRET_NAME."
+  else
+    current="$(aws secretsmanager get-secret-value --secret-id "$GOOGLE_SECRET_NAME" --region "$AWS_REGION" \
+      --query SecretString --output text 2>/dev/null || true)"
+    if [ "$(jq -cS . <<<"$current" 2>/dev/null)" = "$(jq -cS . "$file")" ]; then
+      echo "Google sign-in: $GOOGLE_SECRET_NAME already matches the GitHub secrets."
+    else
+      aws secretsmanager put-secret-value --secret-id "$GOOGLE_SECRET_NAME" --region "$AWS_REGION" \
+        --secret-string "file://$file" >/dev/null
+      echo "Google sign-in: updated $GOOGLE_SECRET_NAME from the GitHub secrets."
+    fi
+  fi
+  rm -f "$file"
+  trap - EXIT
+}
+
+delete_google_oauth_secret() {
+  if [ "${DELETE_GOOGLE_OAUTH_SECRET:-false}" != "true" ]; then
+    if [ "$(google_secret_state)" = "present" ]; then
+      echo "Keeping $GOOGLE_SECRET_NAME: the next Apply infrastructure reuses it, with or without GitHub secrets."
+    fi
+    return 0
+  fi
+  if [ "$(google_secret_state)" = "absent" ]; then
+    echo "$GOOGLE_SECRET_NAME does not exist; nothing to delete."
+    return 0
+  fi
+  # Without a recovery window, so the next apply can create the name again.
+  aws secretsmanager delete-secret --secret-id "$GOOGLE_SECRET_NAME" --region "$AWS_REGION" \
+    --force-delete-without-recovery >/dev/null
+  echo "Deleted $GOOGLE_SECRET_NAME. Google sign-in comes back once GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET are set and Apply infrastructure runs."
+}
+
+# ---------------------------------------------------------------------------
 # Main: build bootstrap -> global; destroy global -> bootstrap.
 # ---------------------------------------------------------------------------
 if [ "$CMD" = "apply" ]; then
   bootstrap_apply
   global_apply
+  sync_google_oauth_secret
   if [ "$BOOT_APPLIED" = "true" ]; then
     # Roles and trust policies created just now take a short while to reach
     # STS; assuming them immediately fails with "Not authorized to perform
@@ -704,6 +801,8 @@ else
   require_config_uri
   envs_must_be_empty "$(aws ssm get-parameter --name /axoview/bootstrap/terraform_state_bucket \
     --region "$AWS_REGION" --query Parameter.Value --output text 2>/dev/null || true)"
+  # First, while the runner-discovery policy (which allows it) still exists.
+  delete_google_oauth_secret
   global_destroy
   bootstrap_destroy
   echo "Foundation destroyed. Rebuild with Apply infrastructure; the foundation is built again automatically."
