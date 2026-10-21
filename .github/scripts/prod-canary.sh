@@ -49,11 +49,7 @@ fi
 
 summary() { echo "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 
-canary_image_tag() {
-  kubectl -n "$APP_NS" get deployment "$CANARY" \
-    -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}' 2>/dev/null \
-    | sed -n 's/.*:\(master-[0-9a-f]\{40\}\)$/\1/p'
-}
+canary_image_tag() { canary_current_tag; }
 
 canary_rolled_out() {
   kubectl -n "$APP_NS" get deployment "$CANARY" -o json 2>/dev/null | jq -e '
@@ -63,11 +59,28 @@ canary_rolled_out() {
 }
 
 follow() {
+  local current latest failed weight registry
+  registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
   if ! kubectl -n "$APP_NS" get deployment "$CANARY" >/dev/null 2>&1; then
-    echo "::notice title=Canary::No canary Deployment yet; the next Apply infrastructure for $ENV_NAME creates it."
-    return 0
+    # A new cluster: create the canary once the stable API runs.
+    if ! stable_api_exists; then
+      echo "::notice title=Canary::The stable API is not running yet; the canary is created once it is."
+      return 0
+    fi
+    latest="$(newest_master_tag "$ECR_REPOSITORY")"
+    if [ -z "$latest" ]; then
+      echo "No master-<sha> release in $ECR_REPOSITORY yet; the canary starts with the first one."
+      return 0
+    fi
+    if REGISTRY="$registry" canary_deploy "$latest"; then
+      canary_param_set "$ENV_NAME" image "$latest"
+      echo "::notice title=Canary created::The canary serves $latest at the stored weight ($(canary_param "$ENV_NAME" weight)%); its bake starts now."
+      summary "- Canary created on \`$latest\`."
+      return 0
+    fi
+    echo "::error title=Canary::The new canary ($latest) did not become healthy in the ALB within 10 minutes."
+    return 1
   fi
-  local current latest failed weight
   current="$(canary_image_tag)"
   latest="$(newest_master_tag "$ECR_REPOSITORY")"
   failed="$(canary_param "$ENV_NAME" failed)"
@@ -91,8 +104,6 @@ follow() {
   fi
 
   echo "Moving the canary from ${current:-none} to $latest (weight ${weight}%)."
-  local registry
-  registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
   kubectl -n "$APP_NS" set image "deployment/$CANARY" "api=$registry/$ECR_REPOSITORY:$latest" >/dev/null
   if kubectl -n "$APP_NS" rollout status "deployment/$CANARY" --timeout=10m; then
     canary_param_set "$ENV_NAME" image "$latest"
