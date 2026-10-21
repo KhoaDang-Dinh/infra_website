@@ -44,6 +44,9 @@
 #   storage. Default: on for dev, off for prod until prod runs an Axoview build
 #   that has Cognito support (older builds reject AUTH_MODE=cognito).
 set -euo pipefail
+# An unexpected failure used to end the job with only "exit code 1": name the
+# line and command, since this job's logs are often the hardest thing to read.
+trap 'echo "::error title=argocd-bootstrap.sh::Failed at line $LINENO: $BASH_COMMAND"' ERR
 
 ARGOCD_CHART_VERSION="10.10.5"          # Argo CD v3.5.5
 IMAGE_UPDATER_CHART_VERSION="1.3.2"     # Argo CD Image Updater v1.3.1
@@ -293,87 +296,30 @@ CANARY_TAG="${API_CANARY_IMAGE:-}"
 CANARY_FAILED=false
 CANARY_FOLLOW="${CANARY_FOLLOW_LATEST:-false}"
 canary_exists() { kubectl -n "$APP_NS" get deployment "$CANARY" >/dev/null 2>&1; }
+# shellcheck source=canary-lib.sh
+. "$ROOT/.github/scripts/canary-lib.sh"
 
 if [ "$CANARY_FOLLOW" = true ]; then
-  # shellcheck source=canary-lib.sh
-  . "$ROOT/.github/scripts/canary-lib.sh"
-  CANARY_TAG="$(kubectl -n "$APP_NS" get deployment "$CANARY" \
-    -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}' 2>/dev/null \
-    | sed -n 's/.*:\(master-[0-9a-f]\{40\}\)$/\1/p')"
+  CANARY_TAG="$(canary_current_tag)"
   [ -n "$CANARY_TAG" ] || CANARY_TAG="$(newest_master_tag "$ECR_REPOSITORY")"
   if [ -z "$CANARY_TAG" ]; then
     echo "::warning title=Canary::Follow-latest is on, but $ECR_REPOSITORY has no master-<sha> release yet; the canary starts with the first one."
+  elif ! stable_api_exists; then
+    # A fresh cluster: Argo CD creates the stable API after this step (section
+    # 6). The Prod canary workflow creates the canary once the stable API runs.
+    echo "::notice title=Canary::The stable API is not deployed yet (new cluster); the Prod canary workflow creates the canary once it runs."
+    CANARY_TAG=""
   fi
 fi
 
 if [ -n "$CANARY_TAG" ]; then
   [ -n "${API_CANARY_TARGET_GROUP_ARN:-}" ] || { echo "::error::API_CANARY_TARGET_GROUP_ARN is not set: apply Terraform with the canary target group first."; exit 1; }
-  kubectl -n "$APP_NS" get deployment axoview-api >/dev/null 2>&1 || { echo "::error::No stable axoview-api Deployment to copy the canary from."; exit 1; }
-  if ! aws ecr describe-images --region "$AWS_REGION" --repository-name "$ECR_REPOSITORY" \
-      --image-ids imageTag="$CANARY_TAG" >/dev/null 2>&1; then
+  stable_api_exists || { echo "::error::No stable axoview-api Deployment to copy the canary from."; exit 1; }
+  if ! image_tag_exists "$ECR_REPOSITORY" "$CANARY_TAG"; then
     echo "::error::$ECR_REPOSITORY:$CANARY_TAG is not in ECR. Build it with Push images to ECR in the Axoview repository."
     exit 1
   fi
-  CANARY_IMAGE_REF="$REGISTRY/$ECR_REPOSITORY:$CANARY_TAG"
-
-  # Service and binding first: the readiness gate is injected only into pods
-  # whose Service a TargetGroupBinding already references.
-  kubectl apply -f - >/dev/null <<EOF
-apiVersion: v1
-kind: Service
-metadata:
-  name: $CANARY
-  namespace: $APP_NS
-  labels:
-    app: $CANARY
-    axoview.io/track: canary
-spec:
-  type: ClusterIP
-  selector:
-    app: $CANARY
-  ports:
-    - name: http
-      port: 80
-      targetPort: http
-EOF
-  LIVE_CANARY_TG="$(kubectl -n "$APP_NS" get targetgroupbinding "$CANARY" -o jsonpath='{.spec.targetGroupARN}' 2>/dev/null || true)"
-  if [ -n "$LIVE_CANARY_TG" ] && [ "$LIVE_CANARY_TG" != "$API_CANARY_TARGET_GROUP_ARN" ]; then
-    kubectl -n "$APP_NS" delete targetgroupbinding "$CANARY" --wait=true
-  fi
-  kubectl apply -f - >/dev/null <<EOF
-apiVersion: elbv2.k8s.aws/v1beta1
-kind: TargetGroupBinding
-metadata:
-  name: $CANARY
-  namespace: $APP_NS
-spec:
-  serviceRef:
-    name: $CANARY
-    port: 80
-  targetGroupARN: $API_CANARY_TARGET_GROUP_ARN
-  targetType: ip
-EOF
-
-  kubectl -n "$APP_NS" get deployment axoview-api -o json \
-    | jq --arg name "$CANARY" --arg image "$CANARY_IMAGE_REF" '{
-        apiVersion: "apps/v1",
-        kind: "Deployment",
-        metadata: {
-          name: $name,
-          namespace: .metadata.namespace,
-          labels: {app: $name, "axoview.io/track": "canary"}
-        },
-        spec: (.spec
-          | .replicas = 1
-          | .selector = {matchLabels: {app: $name}}
-          | .template.metadata.labels = ((.template.metadata.labels // {}) + {app: $name, "axoview.io/track": "canary"})
-          | .template.metadata.annotations = ((.template.metadata.annotations // {}) | del(."kubectl.kubernetes.io/restartedAt"))
-          | .template.spec.containers |= map(if .name == "api" then .image = $image else . end)
-          | del(.template.spec.topologySpreadConstraints))
-      }' \
-    | kubectl apply -f - >/dev/null
-  echo "Canary $CANARY: $ECR_REPOSITORY:$CANARY_TAG, bound to $(cut -d/ -f2 <<<"$API_CANARY_TARGET_GROUP_ARN"); waiting until it is healthy in the ALB."
-  if kubectl -n "$APP_NS" rollout status "deployment/$CANARY" --timeout=10m; then
+  if canary_deploy "$CANARY_TAG"; then
     if [ "$CANARY_FOLLOW" = true ]; then
       canary_param_set "$ENV_NAME" image "$CANARY_TAG"
       echo "::notice title=API canary ready::Follow-latest canary serves $CANARY_TAG at the stored weight ($(canary_param "$ENV_NAME" weight)%)."
