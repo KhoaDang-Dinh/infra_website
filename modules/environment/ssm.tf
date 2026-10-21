@@ -1,19 +1,20 @@
 locals {
   deployment_parameters = {
-    eks_cluster_name           = aws_eks_cluster.this.name
-    frontend_bucket            = aws_s3_bucket.frontend.bucket
-    cloudfront_distribution_id = aws_cloudfront_distribution.this.id
-    public_base_url            = "https://${var.domain_name}"
-    api_origin_domain          = "origin.${var.domain_name}"
-    data_bucket                = aws_s3_bucket.data.bucket
-    dynamodb_table             = aws_dynamodb_table.app.name
-    cognito_user_pool_id       = aws_cognito_user_pool.this.id
-    cognito_client_id          = aws_cognito_user_pool_client.spa.id
-    cognito_issuer             = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
-    cognito_domain             = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
-    api_target_group_arn       = aws_lb_target_group.api_pods.arn
-    vpc_id                     = aws_vpc.this.id
-    cognito_identity_providers = join(",", local.identity_providers)
+    eks_cluster_name            = aws_eks_cluster.this.name
+    frontend_bucket             = aws_s3_bucket.frontend.bucket
+    cloudfront_distribution_id  = aws_cloudfront_distribution.this.id
+    public_base_url             = "https://${var.domain_name}"
+    api_origin_domain           = "origin.${var.domain_name}"
+    data_bucket                 = aws_s3_bucket.data.bucket
+    dynamodb_table              = aws_dynamodb_table.app.name
+    cognito_user_pool_id        = aws_cognito_user_pool.this.id
+    cognito_client_id           = aws_cognito_user_pool_client.spa.id
+    cognito_issuer              = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.this.id}"
+    cognito_domain              = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
+    api_target_group_arn        = aws_lb_target_group.api_pods.arn
+    vpc_id                      = aws_vpc.this.id
+    cognito_identity_providers  = join(",", local.identity_providers)
+    api_canary_target_group_arn = aws_lb_target_group.api_canary.arn
   }
 }
 

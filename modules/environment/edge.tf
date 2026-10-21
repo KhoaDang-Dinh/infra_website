@@ -141,6 +141,34 @@ resource "aws_lb_target_group" "api_pods" {
   }
 }
 
+# Canary (docs/breaking-changes.md): the second group behind the listener. One
+# API pod of a new version (the axoview-api-canary Deployment, created by the
+# argocd job when api_canary_image is set) is registered here, and the listener
+# sends it var.api_canary_weight percent of /api. At weight 0 it gets nothing,
+# and an empty target group costs nothing.
+resource "aws_lb_target_group" "api_canary" {
+  name        = substr("${local.name}-api-canary", 0, 32)
+  port        = 3001
+  protocol    = "HTTP"
+  vpc_id      = aws_vpc.this.id
+  target_type = "ip"
+
+  load_balancing_algorithm_type = "least_outstanding_requests"
+  deregistration_delay          = 30
+
+  health_check {
+    enabled             = true
+    path                = "/healthz"
+    port                = "traffic-port"
+    protocol            = "HTTP"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 10
+    timeout             = 5
+    matcher             = "200"
+  }
+}
+
 resource "aws_acm_certificate" "alb" {
   domain_name       = "origin.${var.domain_name}"
   validation_method = "DNS"
@@ -196,9 +224,31 @@ resource "aws_lb_listener" "https" {
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   certificate_arn   = aws_acm_certificate_validation.alb.certificate_arn
 
+  # Stable pods get 100 - api_canary_weight percent of /api, the canary the
+  # rest. Set the weight with the Apply infrastructure input; a plain apply
+  # resets it to 0, so all traffic returns to the stable version.
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.api_pods.arn
+    type = "forward"
+
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.api_pods.arn
+        weight = 100 - var.api_canary_weight
+      }
+
+      target_group {
+        arn    = aws_lb_target_group.api_canary.arn
+        weight = var.api_canary_weight
+      }
+
+      # While traffic is split, a viewer stays on the version it first got
+      # (ALB cookie AWSALBTG, passed through CloudFront like every /api
+      # cookie), so one session never alternates between versions.
+      stickiness {
+        enabled  = var.api_canary_weight > 0 && var.api_canary_weight < 100
+        duration = 3600
+      }
+    }
   }
 }
 

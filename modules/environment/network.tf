@@ -68,25 +68,33 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
+# One NAT gateway, or one per AZ (var.nat_gateway_per_az). With one, the
+# private subnet of the other AZ loses outbound access (Cognito, ECR, AWS APIs,
+# logs) when the NAT's AZ fails; with one per AZ each private subnet uses the
+# NAT in its own AZ, so an AZ failure only affects that AZ.
+locals {
+  nat_count = var.nat_gateway_enabled ? (var.nat_gateway_per_az ? 2 : 1) : 0
+}
+
 resource "aws_eip" "nat" {
-  count  = var.nat_gateway_enabled ? 1 : 0
+  count  = local.nat_count
   domain = "vpc"
 
   depends_on = [aws_internet_gateway.this]
 
   tags = {
-    Name = "${local.name}-nat"
+    Name = count.index == 0 ? "${local.name}-nat" : "${local.name}-nat-${count.index + 1}"
   }
 }
 
 resource "aws_nat_gateway" "this" {
-  count = var.nat_gateway_enabled ? 1 : 0
+  count = local.nat_count
 
-  allocation_id = aws_eip.nat[0].id
-  subnet_id     = aws_subnet.public[0].id
+  allocation_id = aws_eip.nat[count.index].id
+  subnet_id     = aws_subnet.public[count.index].id
 
   tags = {
-    Name = "${local.name}-nat"
+    Name = count.index == 0 ? "${local.name}-nat" : "${local.name}-nat-${count.index + 1}"
   }
 }
 
@@ -98,7 +106,7 @@ resource "aws_route_table" "private" {
     for_each = var.nat_gateway_enabled ? [1] : []
     content {
       cidr_block     = "0.0.0.0/0"
-      nat_gateway_id = aws_nat_gateway.this[0].id
+      nat_gateway_id = aws_nat_gateway.this[min(count.index, local.nat_count - 1)].id
     }
   }
 
