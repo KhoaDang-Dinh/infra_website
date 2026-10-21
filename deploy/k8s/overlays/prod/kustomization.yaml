@@ -16,7 +16,7 @@ resources:
 images:
   - name: axoview-api
     newName: 590183737254.dkr.ecr.ap-southeast-1.amazonaws.com/axoview-backend
-    newTag: master-debf15d57cbb6aef54719354123f35e2d2d7ba51
+    newTag: master-aa68133695582dc87758641d42383184853ad9b6
   - name: axoview-frontend
     newName: 590183737254.dkr.ecr.ap-southeast-1.amazonaws.com/axoview-frontend
-    newTag: master-debf15d57cbb6aef54719354123f35e2d2d7ba51
+    newTag: master-aa68133695582dc87758641d42383184853ad9b6
