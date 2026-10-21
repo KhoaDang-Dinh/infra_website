@@ -44,3 +44,15 @@ variable "dev_allowed_ipv4_cidrs" {
   type        = list(string)
   default     = []
 }
+
+variable "api_canary_weight" {
+  description = "Percent of /api traffic sent to the canary API pod (Apply infrastructure input api_canary_weight, as TF_VAR_api_canary_weight)."
+  type        = number
+  default     = 0
+}
+
+variable "alert_email" {
+  description = "Email for CloudWatch alarm notifications (GitHub variable ALERT_EMAIL, as TF_VAR_alert_email). Empty: no notifications."
+  type        = string
+  default     = ""
+}

@@ -124,3 +124,32 @@ variable "traffic_log_retention_days" {
   type        = number
   default     = 90
 }
+
+variable "api_canary_weight" {
+  description = "Percent of /api traffic the ALB sends to the canary target group (docs/breaking-changes.md). 0 sends none; 100 sends all of it."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.api_canary_weight >= 0 && var.api_canary_weight <= 100 && floor(var.api_canary_weight) == var.api_canary_weight
+    error_message = "api_canary_weight must be a whole number from 0 to 100."
+  }
+}
+
+variable "nat_gateway_per_az" {
+  description = "One NAT gateway per AZ (survives an AZ failure, about $47/month more each) instead of one shared NAT gateway."
+  type        = bool
+  default     = false
+}
+
+variable "alert_email" {
+  description = "Email address the CloudWatch alarms notify (SNS; confirm the subscription email AWS sends). Empty: alarms still change state and show on the dashboard, but notify no one."
+  type        = string
+  default     = ""
+}
+
+variable "canary_follow_latest" {
+  description = "API canary that follows the latest release (docs/breaking-changes.md): a canary pod always runs the newest master-<sha> build, its weight is a stored setting in SSM, canary alarms abort it, and a clean bake proposes promotion."
+  type        = bool
+  default     = false
+}

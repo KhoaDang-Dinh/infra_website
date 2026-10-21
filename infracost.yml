@@ -1,0 +1,28 @@
+# Infracost projects for the Cost estimate check (.github/workflows/cost-estimate.yml).
+# Pull request checks have no AWS access, so Infracost reads the Terraform files
+# directly. The variables below are placeholders for values the real applies
+# get from SSM and GitHub variables; none of them changes a price. Usage-based
+# prices (NAT traffic, ALB load, logs...) come from infracost-usage.yml.
+# docs/cost.md explains what the estimate covers.
+version: 0.1
+
+projects:
+  - path: envs/dev
+    name: dev
+    usage_file: infracost-usage.yml
+    terraform_vars:
+      aws_region: ap-southeast-1
+      root_domain: example.com
+      artifact_bucket_name: axoview-artifacts-placeholder
+      ecr_repository_name: axoview-backend
+      deployment_role_arn: arn:aws:iam::123456789012:role/axoview-placeholder
+
+  - path: envs/prod
+    name: prod
+    usage_file: infracost-usage.yml
+    terraform_vars:
+      aws_region: ap-southeast-1
+      root_domain: example.com
+      artifact_bucket_name: axoview-artifacts-placeholder
+      ecr_repository_name: axoview-backend
+      deployment_role_arn: arn:aws:iam::123456789012:role/axoview-placeholder

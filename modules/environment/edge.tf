@@ -141,6 +141,35 @@ resource "aws_lb_target_group" "api_pods" {
   }
 }
 
+# Canary (docs/breaking-changes.md): the second group behind the listener. One
+# API pod of a new version (the axoview-api-canary Deployment, created by the
+# argocd job when api_canary_image is set, or always in follow-latest mode,
+# canary.tf) is registered here, and the listener sends it
+# local.api_canary_weight percent of /api. At weight 0 it gets nothing,
+# and an empty target group costs nothing.
+resource "aws_lb_target_group" "api_canary" {
+  name        = substr("${local.name}-api-canary", 0, 32)
+  port        = 3001
+  protocol    = "HTTP"
+  vpc_id      = aws_vpc.this.id
+  target_type = "ip"
+
+  load_balancing_algorithm_type = "least_outstanding_requests"
+  deregistration_delay          = 30
+
+  health_check {
+    enabled             = true
+    path                = "/healthz"
+    port                = "traffic-port"
+    protocol            = "HTTP"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 10
+    timeout             = 5
+    matcher             = "200"
+  }
+}
+
 resource "aws_acm_certificate" "alb" {
   domain_name       = "origin.${var.domain_name}"
   validation_method = "DNS"
@@ -196,9 +225,32 @@ resource "aws_lb_listener" "https" {
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   certificate_arn   = aws_acm_certificate_validation.alb.certificate_arn
 
+  # Stable pods get 100 - local.api_canary_weight percent of /api, the canary
+  # the rest (canary.tf). Manual mode: the Apply infrastructure input, and a
+  # plain apply resets it to 0. Follow-latest mode: the stored weight in SSM,
+  # which a plain apply keeps and the abort Lambda sets to 0.
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.api_pods.arn
+    type = "forward"
+
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.api_pods.arn
+        weight = 100 - local.api_canary_weight
+      }
+
+      target_group {
+        arn    = aws_lb_target_group.api_canary.arn
+        weight = local.api_canary_weight
+      }
+
+      # While traffic is split, a viewer stays on the version it first got
+      # (ALB cookie AWSALBTG, passed through CloudFront like every /api
+      # cookie), so one session never alternates between versions.
+      stickiness {
+        enabled  = local.api_canary_weight > 0 && local.api_canary_weight < 100
+        duration = 3600
+      }
+    }
   }
 }
 
@@ -314,6 +366,22 @@ resource "aws_cloudfront_distribution" "this" {
       event_type   = "viewer-request"
       function_arn = aws_cloudfront_function.router.arn
     }
+  }
+
+  # Realtime sync stream (GET /api/sync/events, Server-Sent Events, in the
+  # Axoview API). Listed before /api/* so it wins. Compression off: CloudFront
+  # must pass each event through as it arrives, not buffer the stream to
+  # compress it. The API pings every 15s, inside CloudFront's 30s origin read
+  # timeout and the ALB's 60s idle timeout.
+  ordered_cache_behavior {
+    path_pattern             = "/api/sync/*"
+    target_origin_id         = "api"
+    viewer_protocol_policy   = "https-only"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = false
+    cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
   }
 
   ordered_cache_behavior {

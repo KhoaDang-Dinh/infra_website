@@ -450,6 +450,47 @@ data "aws_iam_policy_document" "deployer" {
     resources = ["${aws_s3_bucket.artifacts.arn}/releases/*"]
   }
 
+  # Prod canary workflow (.github/workflows/prod-canary.yml) and the promote
+  # workflow's explicit-release path: canary state in SSM, canary alarms and
+  # traffic, both release images, and the alerts topic.
+  statement {
+    sid    = "CanaryState"
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:PutParameter",
+    ]
+    resources = [
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project_name}/${each.key}/canary/*",
+    ]
+  }
+
+  statement {
+    sid    = "ReadCanaryHealth"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:DescribeAlarmHistory",
+      "cloudwatch:GetMetricStatistics",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "ReadReleaseImages"
+    effect    = "Allow"
+    actions   = ["ecr:DescribeImages"]
+    resources = [aws_ecr_repository.backend.arn, aws_ecr_repository.frontend.arn]
+  }
+
+  statement {
+    sid       = "NotifyCanaryResult"
+    effect    = "Allow"
+    actions   = ["sns:Publish"]
+    resources = ["arn:aws:sns:${var.aws_region}:${data.aws_caller_identity.current.account_id}:${var.project_name}-${each.key}-alerts"]
+  }
+
   statement {
     sid    = "PublishBackendImage"
     effect = "Allow"

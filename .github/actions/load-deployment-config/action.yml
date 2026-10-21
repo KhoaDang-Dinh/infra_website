@@ -98,6 +98,9 @@ runs:
             cognito_identity_providers) echo COGNITO_IDENTITY_PROVIDERS ;;
             api_target_group_arn) echo API_TARGET_GROUP_ARN ;;
             vpc_id) echo VPC_ID ;;
+            api_canary_target_group_arn) echo API_CANARY_TARGET_GROUP_ARN ;;
+            api_load_balancer_arn_suffix) echo API_LOAD_BALANCER_ARN_SUFFIX ;;
+            canary_follow_latest) echo CANARY_FOLLOW_LATEST ;;
             *)
               echo "::error::Unknown deployment parameter '$1'." >&2
               return 1
@@ -125,7 +128,8 @@ runs:
         # Optional: exported when present, so a stack applied before the
         # parameter existed still loads.
         if [ "$COMPONENT" = "full" ]; then
-          for key in cognito_identity_providers api_target_group_arn vpc_id; do
+          for key in cognito_identity_providers api_target_group_arn vpc_id api_canary_target_group_arn \
+            api_load_balancer_arn_suffix canary_follow_latest; do
             value="$(value_for "$key")"
             if [ -n "$value" ] && [ "$value" != "null" ]; then
               echo "$(export_name_for "$key")=$value" >> "$GITHUB_ENV"

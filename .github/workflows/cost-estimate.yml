@@ -1,0 +1,89 @@
+name: Cost estimate
+
+# What a pull request does to the monthly AWS bill of dev and prod, from the
+# Terraform files (Infracost; no AWS access needed). Informational: it never
+# blocks a merge. Needs the free INFRACOST_API_KEY repository secret
+# (infracost.io); without it the check passes with a notice. Applies also price
+# the real plan (plan-cost.sh in Apply infrastructure).
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths:
+      - "**/*.tf"
+      - "infracost.yml"
+      - "infracost-usage.yml"
+      - ".github/workflows/cost-estimate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
+  INFRACOST_ENABLE_CLOUD: "false"
+  INFRACOST_SKIP_UPDATE_CHECK: "true"
+
+jobs:
+  infracost:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip without an Infracost API key
+        if: env.INFRACOST_API_KEY == ''
+        run: echo "::notice title=Cost estimate::Skipped. Add the free INFRACOST_API_KEY repository secret (infracost.io) to price Terraform changes."
+
+      - name: Set up Infracost
+        if: env.INFRACOST_API_KEY != ''
+        uses: infracost/actions/setup@v3
+        with:
+          version: v0.10.43
+
+      - name: Check out this change
+        if: env.INFRACOST_API_KEY != ''
+        uses: actions/checkout@v4
+
+      # The baseline uses this change's infracost.yml and usage file, so a
+      # change to the assumptions shows up as part of the difference too.
+      - name: Check out the base branch
+        if: env.INFRACOST_API_KEY != '' && github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .infracost-base
+
+      - name: Cost of the base branch
+        if: env.INFRACOST_API_KEY != '' && github.event_name == 'pull_request'
+        working-directory: .infracost-base
+        run: |
+          cp ../infracost.yml ../infracost-usage.yml .
+          infracost breakdown --config-file infracost.yml --format json --out-file "$RUNNER_TEMP/infracost-base.json"
+
+      - name: Cost of this change
+        if: env.INFRACOST_API_KEY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/infracost-base.json" ]; then
+            infracost diff --config-file infracost.yml --compare-to "$RUNNER_TEMP/infracost-base.json" \
+              --format json --out-file "$RUNNER_TEMP/infracost.json"
+          else
+            infracost breakdown --config-file infracost.yml --format json --out-file "$RUNNER_TEMP/infracost.json"
+          fi
+          {
+            echo "## Monthly cost estimate"
+            echo
+            infracost output --path "$RUNNER_TEMP/infracost.json" --format github-comment --show-skipped
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.projects[] | "::notice title=Monthly cost (\(.name))::$\(.breakdown.totalMonthlyCost // "0" | tonumber | . * 100 | round / 100) with this change (\(if ((.diff.totalMonthlyCost // "0") | tonumber) >= 0 then "+" else "" end)$\(.diff.totalMonthlyCost // "0" | tonumber | . * 100 | round / 100)/month)"' "$RUNNER_TEMP/infracost.json"
+
+      # One comment per pull request, updated on every push.
+      - name: Comment on the pull request
+        if: env.INFRACOST_API_KEY != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        run: |
+          infracost comment github --path "$RUNNER_TEMP/infracost.json" \
+            --repo "$GITHUB_REPOSITORY" --pull-request "${{ github.event.pull_request.number }}" \
+            --github-token "${{ github.token }}" --behavior update

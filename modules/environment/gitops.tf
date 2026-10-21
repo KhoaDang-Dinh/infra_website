@@ -197,7 +197,7 @@ resource "aws_iam_role_policy" "lb_controller" {
         Sid      = "RegisterApiPods"
         Effect   = "Allow"
         Action   = ["elasticloadbalancing:RegisterTargets", "elasticloadbalancing:DeregisterTargets"]
-        Resource = aws_lb_target_group.api_pods.arn
+        Resource = [aws_lb_target_group.api_pods.arn, aws_lb_target_group.api_canary.arn]
       },
     ]
   })

@@ -6,8 +6,23 @@ name: Promote dev to prod
 # production approval: the merge publishes the prod deploy bundle, and Argo CD
 # in the prod cluster syncs it, smoke-tests the API in-cluster and publishes the
 # frontend.
+#
+# With `release` (master-<sha>), it pins prod to that release instead, after
+# checking both images exist in ECR. The Prod canary workflow uses this when a
+# release has baked cleanly on the prod canary (prod-canary.sh bake).
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Optional: promote this release (master-<full sha>) instead of what dev runs"
+        required: false
+        default: ""
+        type: string
+      note:
+        description: "Optional: why this release (shown in the PR)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -72,15 +87,23 @@ jobs:
           component: full
 
       - name: Read what dev runs
+        if: ${{ inputs.release == '' }}
         shell: bash
         run: |
           set -euo pipefail
           aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION" >/dev/null
           kubectl -n argocd get application axoview -o json > "$RUNNER_TEMP/dev-app.json"
 
-      - name: Pin prod to dev's release
+      - name: Pin prod to the release
         id: promote
-        run: .github/scripts/promote-to-prod.sh "$RUNNER_TEMP/dev-app.json"
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [ -n "$RELEASE" ]; then
+            .github/scripts/promote-to-prod.sh --release "$RELEASE"
+          else
+            .github/scripts/promote-to-prod.sh "$RUNNER_TEMP/dev-app.json"
+          fi
 
       - name: Open the promotion pull request
         if: ${{ steps.promote.outputs.changed == 'true' }}
@@ -88,6 +111,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.promote.outputs.sha }}
+          RELEASE: ${{ inputs.release }}
+          NOTE: ${{ inputs.note }}
         run: |
           set -euo pipefail
           BRANCH="promote/prod-${SHA:0:12}"
@@ -107,7 +132,7 @@ jobs:
           fi
           BODY="Pins prod to axoview master \`$SHA\`, the release dev is running (images \`master-$SHA\` in ECR).
 
-          Dev's Argo CD reported this release Synced and Healthy, with its in-cluster smoke test passed, when this PR was opened.
+          $(if [ -n "$RELEASE" ]; then echo "Requested explicitly${NOTE:+: $NOTE}"; else echo "Dev's Argo CD reported this release Synced and Healthy, with its in-cluster smoke test passed, when this PR was opened."; fi)
 
           Merging deploys it: the merge publishes the prod deploy bundle, and Argo CD in the prod cluster syncs it, runs the in-cluster API smoke test, then publishes the frontend.
           Roll back by reverting this PR."
