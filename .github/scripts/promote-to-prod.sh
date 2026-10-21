@@ -16,8 +16,44 @@
 # changed=true|false.
 set -euo pipefail
 
-APP_JSON="${1:?usage: promote-to-prod.sh <dev-application.json>}"
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+
+# promote-to-prod.sh --release master-<sha>: pin exactly that release (used
+# after a clean bake on the prod canary). Both images must exist in ECR;
+# needs AWS_REGION, ECR_REPOSITORY and ECR_FRONTEND_REPOSITORY.
+if [ "${1:-}" = --release ]; then
+  release="${2:-}"
+  if [[ ! "$release" =~ ^master-[0-9a-f]{40}$ ]]; then
+    echo "::error::--release takes a master-<full commit sha> tag. Got: ${release:-nothing}"
+    exit 1
+  fi
+  registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+  for repo in "$ECR_REPOSITORY" "$ECR_FRONTEND_REPOSITORY"; do
+    if ! aws ecr describe-images --region "$AWS_REGION" --repository-name "$repo" --image-ids imageTag="$release" >/dev/null 2>&1; then
+      echo "::error::$repo:$release is not in ECR; prod takes both images of one release."
+      exit 1
+    fi
+  done
+  sha="${release#master-}"
+  "$ROOT/.github/scripts/write-overlay.sh" prod "$registry/$ECR_REPOSITORY" "$release" "$registry/$ECR_FRONTEND_REPOSITORY" "$release" >&2
+  "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/overlays/prod" >&2
+  changed=true
+  git -C "$ROOT" diff --quiet -- deploy/k8s/overlays/prod && changed=false
+  { echo "sha=$sha"; echo "changed=$changed"; } >> "${GITHUB_OUTPUT:-/dev/null}"
+  [ "$changed" = true ] || echo "Prod already runs $release." >&2
+  {
+    echo "## Production promotion candidate (explicit release)"
+    echo
+    echo "| Component | Image |"
+    echo "|---|---|"
+    echo "| API | $registry/$ECR_REPOSITORY:$release |"
+    echo "| Frontend | $registry/$ECR_FRONTEND_REPOSITORY:$release |"
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "$sha"
+  exit 0
+fi
+
+APP_JSON="${1:?usage: promote-to-prod.sh <dev-application.json> | --release master-<sha>}"
 
 read -r state api_repo api_tag frontend_repo frontend_tag sync_revision last_revision < <(python3 - "$APP_JSON" <<'PY'
 import json, sys

@@ -45,6 +45,7 @@ it, or nothing is delivered. A rebuilt environment sends a new one. Without
 | `nodes-below-minimum` | fewer Ready nodes than the node group minimum for 5 minutes | a lost AZ or node not replaced yet, a Spot reclaim |
 | `nodes-failed` | a node NotReady for 5 minutes | a node failure |
 | `nat-<n>-errors` | a NAT gateway fails to allocate ports or drops packets | pods in that AZ lose outbound access |
+| `canary-errors`, `canary-latency`, `canary-no-healthy-pod` (prod) | the follow-latest canary is worse than the stable pods | a bad release on the canary; **these also abort it** (docs/breaking-changes.md) |
 
 Cost: about $0.10 per metric in each alarm, so ~$1.40 a month for prod and
 ~$1.20 for dev; SNS email is free at this volume.

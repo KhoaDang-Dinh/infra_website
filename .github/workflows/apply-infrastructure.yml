@@ -36,11 +36,12 @@ on:
         default: ""
         type: string
       api_canary_weight:
-        description: "Canary: % of /api sent to the canary pod. 0 = all to stable and the canary is removed (unless an image is set)"
+        description: "Canary: % of /api sent to the canary pod. keep: prod keeps its stored weight (follow-latest); elsewhere it means 0, which removes the canary unless an image is set"
         required: false
-        default: "0"
+        default: keep
         type: choice
         options:
+          - keep
           - "0"
           - "5"
           - "10"
@@ -69,8 +70,10 @@ jobs:
       MIGRATION_MODE: ${{ inputs.migration_mode || 'safe' }}
       ALLOW_REPLACE: ${{ inputs.allow_replace }}
       API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
-      API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || '0' }}
-      TF_VAR_api_canary_weight: ${{ inputs.api_canary_weight || '0' }}
+      API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || 'keep' }}
+      # Manual mode (dev): keep means 0. Follow-latest (prod) ignores this and
+      # reads the stored weight (modules/environment/canary.tf).
+      TF_VAR_api_canary_weight: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
       # Optional: where the CloudWatch alarms email (modules/environment/alarms.tf).
       TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
       # Optional (free key from infracost.io): prices the plan. Without it the
@@ -423,7 +426,7 @@ jobs:
           ACCOUNTS: ${{ inputs.target == 'prod' && vars.PROD_ACCOUNTS || vars.DEV_ACCOUNTS }}
           # API canary (section 2c of the script); the apply job checked them.
           API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
-          API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || '0' }}
+          API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
         # No keys: Argo CD pulls its bundle from ECR with a token minted in the
         # cluster through Pod Identity, and Image Updater writes to Argo CD.
         run: .github/scripts/argocd-bootstrap.sh

@@ -147,3 +147,9 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "canary_follow_latest" {
+  description = "API canary that follows the latest release (docs/breaking-changes.md): a canary pod always runs the newest master-<sha> build, its weight is a stored setting in SSM, canary alarms abort it, and a clean bake proposes promotion."
+  type        = bool
+  default     = false
+}

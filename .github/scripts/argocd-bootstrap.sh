@@ -279,6 +279,11 @@ fi
 #                            (the apply job only allows this at weight 0)
 #   unset, weight above 0    keep the canary as it is
 #   unset, weight 0          remove the canary
+# Follow-latest mode (CANARY_FOLLOW_LATEST=true, prod): the canary always runs.
+# Here it keeps the release it serves, or starts on the newest master build;
+# the Prod canary workflow (prod-canary.sh) moves it to each new build, and
+# its weight is the stored setting Terraform reads (canary.tf), not removed
+# at 0.
 # Created here from the live stable Deployment, so the canary runs the same pod
 # spec, config and ServiceAccount with only the image changed. Not in Git and
 # without Argo CD's tracking metadata, so Argo CD neither syncs nor prunes it.
@@ -286,7 +291,20 @@ CANARY=axoview-api-canary
 CANARY_WEIGHT="${API_CANARY_WEIGHT:-0}"
 CANARY_TAG="${API_CANARY_IMAGE:-}"
 CANARY_FAILED=false
+CANARY_FOLLOW="${CANARY_FOLLOW_LATEST:-false}"
 canary_exists() { kubectl -n "$APP_NS" get deployment "$CANARY" >/dev/null 2>&1; }
+
+if [ "$CANARY_FOLLOW" = true ]; then
+  # shellcheck source=canary-lib.sh
+  . "$ROOT/.github/scripts/canary-lib.sh"
+  CANARY_TAG="$(kubectl -n "$APP_NS" get deployment "$CANARY" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}' 2>/dev/null \
+    | sed -n 's/.*:\(master-[0-9a-f]\{40\}\)$/\1/p')"
+  [ -n "$CANARY_TAG" ] || CANARY_TAG="$(newest_master_tag "$ECR_REPOSITORY")"
+  if [ -z "$CANARY_TAG" ]; then
+    echo "::warning title=Canary::Follow-latest is on, but $ECR_REPOSITORY has no master-<sha> release yet; the canary starts with the first one."
+  fi
+fi
 
 if [ -n "$CANARY_TAG" ]; then
   [ -n "${API_CANARY_TARGET_GROUP_ARN:-}" ] || { echo "::error::API_CANARY_TARGET_GROUP_ARN is not set: apply Terraform with the canary target group first."; exit 1; }
@@ -356,12 +374,19 @@ EOF
     | kubectl apply -f - >/dev/null
   echo "Canary $CANARY: $ECR_REPOSITORY:$CANARY_TAG, bound to $(cut -d/ -f2 <<<"$API_CANARY_TARGET_GROUP_ARN"); waiting until it is healthy in the ALB."
   if kubectl -n "$APP_NS" rollout status "deployment/$CANARY" --timeout=10m; then
-    echo "::notice title=API canary ready::$CANARY_TAG is healthy in the canary target group with 0% of /api. Raise api_canary_weight in the next Apply infrastructure run."
+    if [ "$CANARY_FOLLOW" = true ]; then
+      canary_param_set "$ENV_NAME" image "$CANARY_TAG"
+      echo "::notice title=API canary ready::Follow-latest canary serves $CANARY_TAG at the stored weight ($(canary_param "$ENV_NAME" weight)%)."
+    else
+      echo "::notice title=API canary ready::$CANARY_TAG is healthy in the canary target group with 0% of /api. Raise api_canary_weight in the next Apply infrastructure run."
+    fi
   else
     echo "::error::The canary ($CANARY_TAG) did not become healthy in the ALB canary target group within 10 minutes. It gets no traffic at weight 0; the warnings below say why."
     alb_target_diagnostics "$CANARY" "$API_CANARY_TARGET_GROUP_ARN"
     CANARY_FAILED=true
   fi
+elif [ "$CANARY_FOLLOW" = true ]; then
+  : # no release yet (warned above); never removed in follow-latest mode
 elif [ "$CANARY_WEIGHT" -gt 0 ]; then
   if canary_exists; then
     echo "Canary $CANARY kept: $(kubectl -n "$APP_NS" get deployment "$CANARY" -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}') takes $CANARY_WEIGHT% of /api."
