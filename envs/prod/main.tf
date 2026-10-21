@@ -47,6 +47,7 @@ module "environment" {
   kubernetes_version   = var.kubernetes_version
   api_canary_weight    = var.api_canary_weight
   alert_email          = var.alert_email
+  mobile_app_scheme    = "axoview" # mobile app sign-in returns to axoview://auth/callback
 
   nat_gateway_enabled   = true
   nat_gateway_per_az    = true # survives an AZ failure (docs/observability.md)

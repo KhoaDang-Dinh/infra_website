@@ -61,3 +61,8 @@ output "google_sign_in_enabled" {
 output "google_redirect_uri" {
   value = module.environment.google_redirect_uri
 }
+
+output "mobile_app_config" {
+  description = "Settings for the mobile app's build (docs/mobile-app.md)."
+  value       = module.environment.mobile_app_config
+}

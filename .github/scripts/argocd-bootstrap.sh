@@ -39,6 +39,8 @@
 #   the API canary, section 2c.
 #   COGNITO_IDENTITY_PROVIDERS (optional, e.g. COGNITO,Google): the sign-in
 #   methods on the app client; the app shows one button per provider.
+#   COGNITO_MOBILE_CLIENT_ID, COGNITO_MOBILE_REDIRECT_URI (optional): the
+#   mobile app's Cognito client (docs/mobile-app.md).
 #   ACCOUNTS (optional): on = Cognito sign-in and cloud workspaces (the API runs
 #   with AUTH_MODE=cognito and S3/DynamoDB storage); off = no sign-in, no server
 #   storage. Default: on for dev, off for prod until prod runs an Axoview build
@@ -86,6 +88,14 @@ if [ "$ACCOUNTS" = on ]; then
     --from-literal=ENABLE_SERVER_STORAGE=true
     --from-literal=STORAGE_ADAPTER=aws
   )
+  # Mobile app sign-in (docs/mobile-app.md): the API also accepts this
+  # client's tokens and publishes it in /api/config.
+  if [ -n "${COGNITO_MOBILE_CLIENT_ID:-}" ] && [ -n "${COGNITO_MOBILE_REDIRECT_URI:-}" ]; then
+    ACCOUNT_SETTINGS+=(
+      --from-literal=COGNITO_MOBILE_CLIENT_ID="$COGNITO_MOBILE_CLIENT_ID"
+      --from-literal=COGNITO_MOBILE_REDIRECT_URI="$COGNITO_MOBILE_REDIRECT_URI"
+    )
+  fi
 else
   ACCOUNT_SETTINGS=()
 fi
