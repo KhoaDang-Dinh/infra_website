@@ -105,15 +105,16 @@ Optional `ACCESS_CONTROL_MODE` switches that allowlist: `ON` (default, also when
 
 See [docs/runbook.md](docs/runbook.md). How it survives one AZ failure, and the CloudWatch alarms: [docs/observability.md](docs/observability.md). What it costs to run, and the Infracost check on pull requests and applies: [docs/cost.md](docs/cost.md). How to ship a breaking infrastructure change without downtime (expand/contract, canary, blue/green), and the Apply infrastructure inputs for it (`migration_mode`, `allow_replace`, `api_canary_image`, `api_canary_weight`): [docs/breaking-changes.md](docs/breaking-changes.md).
 
-## Current application boundary
+## Application contract
 
-Infrastructure provisions Cognito, S3, DynamoDB, and Pod Identity now, but the current Axoview backend does not yet implement trusted Cognito JWT identity or tenant-aware AWS storage.
-
-Until those application changes land, Kubernetes deliberately runs:
+Both environments run the API with accounts on (`ACCOUNTS`, set by `argocd-bootstrap.sh` into `axoview-runtime-config`):
 
 ```text
-AUTH_MODE=none
-ENABLE_SERVER_STORAGE=false
+AUTH_MODE=cognito            sign-in with Cognito (email, plus Google when configured)
+ENABLE_SERVER_STORAGE=true   per-user workspaces
+STORAGE_ADAPTER=aws          diagrams in S3, metadata in DynamoDB (Pod Identity)
 ```
 
-Do not turn on server-side multi-user persistence merely because the AWS data resources exist.
+The API also serves `GET /api/sync/events`, the realtime multi-device sync stream (CloudFront route `/api/sync/*`, uncompressed), and drains on SIGTERM.
+
+Set the repository variable `PROD_ACCOUNTS` (or `DEV_ACCOUNTS`) to `off` to run an environment without sign-in or server storage, for example before rolling back to an Axoview build older than `master-6987277`, which rejects `AUTH_MODE=cognito`. See [docs/google-sign-in.md](docs/google-sign-in.md) and [docs/gitops.md](docs/gitops.md).

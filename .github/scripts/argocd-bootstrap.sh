@@ -40,9 +40,11 @@
 #   COGNITO_IDENTITY_PROVIDERS (optional, e.g. COGNITO,Google): the sign-in
 #   methods on the app client; the app shows one button per provider.
 #   ACCOUNTS (optional): on = Cognito sign-in and cloud workspaces (the API runs
-#   with AUTH_MODE=cognito and S3/DynamoDB storage); off = no sign-in, no server
-#   storage. Default: on for dev, off for prod until prod runs an Axoview build
-#   that has Cognito support (older builds reject AUTH_MODE=cognito).
+#   with AUTH_MODE=cognito and S3/DynamoDB storage, and serves the realtime sync
+#   stream); off = no sign-in, no server storage. Default: on in both
+#   environments (repository variables DEV_ACCOUNTS / PROD_ACCOUNTS override).
+#   Axoview builds before master-6987277 have no Cognito support and reject
+#   AUTH_MODE=cognito: set ACCOUNTS off before rolling an environment back to one.
 set -euo pipefail
 # An unexpected failure used to end the job with only "exit code 1": name the
 # line and command, since this job's logs are often the hardest thing to read.
@@ -69,9 +71,7 @@ for name in "${required[@]}"; do
 done
 case "$ENV_NAME" in dev|prod) ;; *) echo "::error::Unknown environment '$ENV_NAME'."; exit 1 ;; esac
 
-if [ -z "${ACCOUNTS:-}" ]; then
-  if [ "$ENV_NAME" = dev ]; then ACCOUNTS=on; else ACCOUNTS=off; fi
-fi
+[ -n "${ACCOUNTS:-}" ] || ACCOUNTS=on
 case "$(tr '[:upper:]' '[:lower:]' <<<"$ACCOUNTS")" in
   on|true) ACCOUNTS=on ;;
   off|false) ACCOUNTS=off ;;

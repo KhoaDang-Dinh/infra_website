@@ -17,6 +17,11 @@ email sign-in. Defined in `modules/environment/google_sign_in.tf`.
    secrets*: `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
 3. Run **Apply infrastructure** for dev (then prod).
 
+Each environment has its own Cognito domain, so each needs its own redirect
+URI in the Google client. If "Continue with Google" fails on one environment
+with `redirect_uri_mismatch`, its `google_redirect_uri` is missing there.
+Email sign-in works either way.
+
 ## Where the secret lives
 
 ```text
