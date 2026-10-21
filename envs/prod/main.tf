@@ -50,5 +50,6 @@ module "environment" {
 
   nat_gateway_enabled   = true
   nat_gateway_per_az    = true # survives an AZ failure (docs/observability.md)
+  canary_follow_latest  = true # canary runs every new master build (docs/breaking-changes.md)
   viewer_access_control = "NONE"
 }

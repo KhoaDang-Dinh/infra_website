@@ -1,0 +1,110 @@
+name: Prod canary
+
+# The follow-latest API canary in prod (docs/breaking-changes.md, "Canary that
+# follows the latest release"; .github/scripts/prod-canary.sh):
+#   follow  the canary pod moves to each new master-<sha> build in ECR, at the
+#           stored weight, once its new pod is healthy in the ALB;
+#   bake    once a release has served cleanly at that weight for the bake time
+#           (CANARY_BAKE_MINUTES, default 60) with enough traffic, Promote dev
+#           to prod is started for it, which opens the promotion PR.
+# Aborting a bad canary does not wait for this: the canary alarms invoke a
+# Lambda that sends all traffic back to stable at once (modules/environment/canary.tf).
+#
+# Runs on the self-hosted runner, so the 15-minute schedule costs no Actions
+# minutes. Does nothing until prod has canary_follow_latest on.
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write   # start promote-to-prod.yml
+  id-token: write  # prod deployer role (environment: prod)
+
+concurrency:
+  group: prod-canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    runs-on: self-hosted
+    environment: prod
+    timeout-minutes: 30
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ENV_NAME: prod
+      CANARY_BAKE_MINUTES: ${{ vars.CANARY_BAKE_MINUTES || '60' }}
+      CANARY_MIN_REQUESTS: ${{ vars.CANARY_MIN_REQUESTS || '50' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      # The instance profile reads the bootstrap contract; everything after
+      # runs as the prod deployer role.
+      - name: Find the prod deployer role
+        id: role
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARN="$(aws ssm get-parameter --region "$AWS_REGION" --name /axoview/bootstrap/deployer_prod_role_arn \
+            --query Parameter.Value --output text)"
+          echo "arn=$ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials (prod deployer role)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ steps.role.outputs.arn }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Prod may be torn down (cost) or not have the canary on: then nothing
+      # runs, and the schedule does not fail every 15 minutes.
+      - name: Is the follow-latest canary on?
+        id: mode
+        shell: bash
+        run: |
+          on="$(aws ssm get-parameter --region "$AWS_REGION" --name /axoview/prod/deployment/canary_follow_latest \
+            --query Parameter.Value --output text 2>/dev/null || echo false)"
+          echo "on=$on" >> "$GITHUB_OUTPUT"
+          [ "$on" = true ] || echo "::notice title=Prod canary::Off (prod not applied, or canary_follow_latest is false); nothing to do."
+
+      - name: Load prod deployment contract
+        if: steps.mode.outputs.on == 'true'
+        uses: ./.github/actions/load-deployment-config
+        with:
+          environment: prod
+          component: full
+
+      - name: Ensure kubectl
+        if: steps.mode.outputs.on == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v kubectl >/dev/null 2>&1; then kubectl version --client=true | head -1; exit 0; fi
+          case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "::error::Unsupported runner architecture $(uname -m)"; exit 1 ;; esac
+          version="$(curl -fsSL https://dl.k8s.io/release/stable-1.36.txt)"
+          dir="$RUNNER_TOOL_CACHE/kubectl/$version"
+          if [ ! -x "$dir/kubectl" ]; then
+            mkdir -p "$dir"
+            curl -fsSL -o "$dir/kubectl" "https://dl.k8s.io/release/$version/bin/linux/$arch/kubectl"
+            echo "$(curl -fsSL "https://dl.k8s.io/release/$version/bin/linux/$arch/kubectl.sha256")  $dir/kubectl" | sha256sum -c -
+            chmod +x "$dir/kubectl"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Configure kubectl
+        if: steps.mode.outputs.on == 'true'
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION" --kubeconfig "$RUNNER_TEMP/kubeconfig" >/dev/null && echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Follow the latest release
+        if: steps.mode.outputs.on == 'true'
+        shell: bash
+        run: bash .github/scripts/prod-canary.sh follow
+
+      - name: Bake and propose promotion
+        if: ${{ !cancelled() && steps.mode.outputs.on == 'true' }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/prod-canary.sh bake

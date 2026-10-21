@@ -212,8 +212,8 @@ Four optional inputs on **Apply infrastructure**, for dev and prod alike:
 | | `plan-only` | Plan, guard report and cost estimate only. Nothing is applied, the pre-apply migrations (which change AWS) are skipped, and the argocd job does not run. Use it before every risky prod change. |
 | | `allow-replace` | Like `safe`, but the addresses in `allow_replace` may be deleted or replaced. Any other protected one still fails the run. |
 | `allow_replace` | addresses, comma separated | Exactly as the guard prints them, e.g. `module.environment.aws_lb_target_group.api_pods`. An address the plan does not touch gets a warning. |
-| `api_canary_image` | a backend tag (prod: `master-<full sha>`; dev also `dev-<sha>`) | Deploys one canary API pod with that image next to the stable pods. Only allowed with weight 0. Empty keeps the current canary. |
-| `api_canary_weight` | 0, 5, 10, 25, 50, 100 | Percent of `/api` the ALB sends to the canary. Above 0 only when the canary target group has a healthy target. **0 (the default) sends everything to stable and removes the canary**, so any plain apply ends a canary. |
+| `api_canary_image` | a backend tag (dev: `dev-<sha>` or `master-<sha>`) | Manual mode only: deploys one canary API pod with that image next to the stable pods. Only allowed with weight 0. Empty keeps the current canary. Refused in prod, whose canary follows the latest release (below). |
+| `api_canary_weight` | `keep` (default), 0, 5, 10, 25, 50, 100 | Percent of `/api` the ALB sends to the canary. Above 0 only when the canary target group has a healthy target. **Manual mode (dev):** `keep` means 0, which sends everything to stable and removes the canary, so any plain apply ends a canary. **Follow-latest (prod):** the weight is a stored setting; `keep` leaves it, a number changes it. |
 
 Every run writes the guard's table of deletes and replacements, and (with
 `INFRACOST_API_KEY` set) the cost before and after the plan, to the run
@@ -233,6 +233,56 @@ summary.
    that apply, and the canary is removed.
 4. **Finish.** Merge the promote PR for the same release (stable pods roll
    to it), then run with weight 0 to remove the canary.
+
+### Canary that follows the latest release (prod)
+
+Prod runs with `canary_follow_latest = true` (`envs/prod/main.tf`). Set a weight
+once, and every new release is tried on that share of real traffic before you
+promote it:
+
+```
+Push images to ECR (master-<sha>)
+   │  within 15 min: Prod canary workflow (prod-canary.sh follow)
+   ▼
+canary pod rolls to the new build ──► healthy in the ALB? ── no ──► rolled back, build marked failed
+   │ yes
+   ▼
+serves the stored weight (say 10%) ──► canary alarm? ── yes ──► abort Lambda: weight 0 at once, email
+   │ no, for CANARY_BAKE_MINUTES (60) with ≥ CANARY_MIN_REQUESTS (50) requests
+   ▼
+Promote dev to prod (release=<tag>) opens the promotion PR ──► you merge it ──► stable pods roll
+```
+
+- **Turn it on:** apply prod once as usual. That creates the canary on the
+  newest master build at 0%. Once it is healthy, run Apply infrastructure for
+  prod again with `api_canary_weight` = 5 or 10.
+- **What moves it:** the **Prod canary** workflow runs every 15 minutes on the
+  self-hosted runner. It rolls the canary to each new `master-<sha>` in ECR.
+  The rollout adds the new pod before removing the old one, and a pod is Ready
+  only once healthy in the ALB, so the share never lands on a broken pod. A
+  build that is not healthy in 10 minutes is rolled back, marked `failed`, and
+  not retried.
+- **Auto-abort:** three alarms compare the canary with the stable pods:
+  `canary-errors` (5xx rate over 2 points above stable's, 3 of 5 minutes),
+  `canary-latency` (p95 over 1 s and over twice stable's, 5 minutes) and
+  `canary-no-healthy-pod` (traffic routed to a canary with no healthy pod).
+  Each invokes the `axoview-prod-canary-abort` Lambda directly, which sets the
+  listener to 100/0 at once, stores weight 0 (so later applies keep it there),
+  records the release as aborted (never proposed) and emails you. The canary
+  keeps following new builds with no traffic until you raise the weight again,
+  which also clears the abort record.
+- **Auto-promote:** once a release has served at a weight above 0 for
+  `CANARY_BAKE_MINUTES` (repository variable, default 60) with no canary alarm
+  since, and at least `CANARY_MIN_REQUESTS` (default 50) requests, the workflow
+  starts **Promote dev to prod** with `release=<tag>`, which checks both images
+  exist and opens the promotion PR. Merging it is still your approval. A
+  release is proposed once; the bake restarts whenever the release or the
+  weight changes.
+- **State** lives in SSM under `/axoview/prod/canary/`: `weight`, `image`
+  (served release; its change time starts the bake), `aborted`, `promoted`,
+  `failed`.
+- **Turn it off for a while:** weight 0. To remove it, set
+  `canary_follow_latest = false` for prod and apply.
 
 What a canary shares with stable: the runtime ConfigMap, the ServiceAccount
 (so the same S3 bucket, DynamoDB table and Cognito pool) and the frontend

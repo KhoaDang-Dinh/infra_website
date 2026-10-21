@@ -352,6 +352,9 @@ resource "aws_cloudwatch_dashboard" "observability" {
             ],
             [for alarm in aws_cloudwatch_metric_alarm.api_zone : alarm.arn],
             aws_cloudwatch_metric_alarm.nat_errors[*].arn,
+            aws_cloudwatch_metric_alarm.canary_errors[*].arn,
+            aws_cloudwatch_metric_alarm.canary_latency[*].arn,
+            aws_cloudwatch_metric_alarm.canary_unhealthy[*].arn,
           )
         }
       },
