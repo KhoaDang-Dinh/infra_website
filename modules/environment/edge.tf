@@ -366,6 +366,22 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  # Realtime sync stream (GET /api/sync/events, Server-Sent Events, in the
+  # Axoview API). Listed before /api/* so it wins. Compression off: CloudFront
+  # must pass each event through as it arrives, not buffer the stream to
+  # compress it. The API pings every 15s, inside CloudFront's 30s origin read
+  # timeout and the ALB's 60s idle timeout.
+  ordered_cache_behavior {
+    path_pattern             = "/api/sync/*"
+    target_origin_id         = "api"
+    viewer_protocol_policy   = "https-only"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = false
+    cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+  }
+
   ordered_cache_behavior {
     path_pattern             = "/api/*"
     target_origin_id         = "api"
