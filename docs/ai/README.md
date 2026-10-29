@@ -1,0 +1,39 @@
+# Axoview AI infrastructure — Phase 0 baseline (2026-10-29)
+
+Status: design only. No infrastructure or production flags enabled in this stage.
+
+## Current baseline
+CloudFront static S3 + /api/* ALB -> private EKS Pod Identity, authenticated server and S3/DynamoDB workspace storage; Cognito per environment; immutable backend images, Argo CD, and dev-to-prod release promotion. Existing API deployment min 2/max 6 replicas, 100m/128Mi requests and 500m/512Mi limits; review resource fit before streaming/model workloads. No Bedrock IAM grant, vector index, SQS AI worker, or MCP OAuth service currently deployed.
+
+## Delivery dependencies
+| Stage | Infra change |
+| --- | --- |
+| 0 | These contracts and safety gates only; no Terraform apply |
+| 1 | None (mock UI), optional disabled config exposure from backend |
+| 2 | Bedrock model invocation IAM limited to approved model IDs/regions, budget alarms, prod disabled |
+| 3 | SSE CloudFront/ALB non-buffering/timeout tests; monitoring; durable run-state storage |
+| 4 | Permission-aware data retrieval via existing S3/DynamoDB |
+| 5 | MCP /api/mcp routing, OAuth issuer/protected resource /.well-known discovery, consent and revocation storage |
+| 6 | Async indexing, vector store, embedding IAM, deletion/revocation handling; evaluate costs before provision |
+| 7 | SQS + worker role only when durable multi-step agents justify them; audit and approval storage |
+| 8 | GitOps dev, load/security tests, canary and gated promotion |
+
+## Feature flags
+The Axoview backend accepts `AI_CHAT_ENABLED`, `AI_GUEST_ENABLED`, `AI_DIAGRAM_CONTEXT_ENABLED`, `AI_MCP_ENABLED`, `AI_RAG_ENABLED`, `AI_AGENT_WRITE_ENABLED`, all default **false**. Phase 0 does **not** add SSM parameters; when introduced, source through existing SSM deployment contract and runtime ConfigMap, with explicit false defaults. Never use client /api/config booleans as authorization.
+
+## Security and rollout
+- Allow only least-privilege EKS Pod Identity IAM; no static AWS keys or wildcards for Bedrock actions.
+- OAuth MCP scopes and grant revocation must be enforced per client, not per visual provider family.
+- Existing view-only snapshots cannot grant access to private workspaces; authorization is checked after RAG retrieval.
+- Guest public inference requires budget limit/rate-limit, cost alarms, logs and emergency shutoff before enabled.
+- SSE observability should track active streams, run duration, token usage, 4xx/5xx, retry, ALB and CloudFront timing. Existing diagram sync SSE stays separate.
+- Use `docs/breaking-changes.md`: expand -> migrate -> contract, plan-only before stateful changes; no Cognito/S3/DynamoDB replacement.
+- Canary through the existing api_canary_weight controls; guard against incompatible old API/frontend during split traffic.
+- Rollback: set feature flags false, stop AI traffic, release old immutable image if necessary. No destructive rollback of conversations or diagram formats.
+
+## User actions before enabling later stages
+1. Verify Bedrock Nova model access and chosen AWS region in **dev** (no model ID committed here).
+2. Decide guest inference budget and maximum token/concurrency per actor; keep guests disabled until WAF/rate enforcement works.
+3. Choose data retention and privacy notice for sending diagrams to models, before Phase 4.
+4. Verify each external MCP client supports the planned OAuth discovery/registration flow, before Phase 5.
+5. Review Terraform plan and costs before approving new AWS resources.
