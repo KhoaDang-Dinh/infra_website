@@ -1,5 +1,5 @@
 locals {
-  deployment_parameters = {
+  deployment_parameters = merge({
     eks_cluster_name             = aws_eks_cluster.this.name
     frontend_bucket              = aws_s3_bucket.frontend.bucket
     cloudfront_distribution_id   = aws_cloudfront_distribution.this.id
@@ -17,7 +17,10 @@ locals {
     api_canary_target_group_arn  = aws_lb_target_group.api_canary.arn
     api_load_balancer_arn_suffix = aws_lb.api.arn_suffix
     canary_follow_latest         = tostring(var.canary_follow_latest)
-  }
+    }, local.mobile_enabled ? {
+    cognito_mobile_client_id    = aws_cognito_user_pool_client.mobile[0].id
+    cognito_mobile_redirect_uri = local.mobile_redirect_uri
+  } : {})
 }
 
 resource "aws_ssm_parameter" "deployment" {
