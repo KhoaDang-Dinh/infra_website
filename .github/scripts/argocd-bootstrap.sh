@@ -101,6 +101,39 @@ else
 fi
 echo "Accounts (Cognito sign-in, cloud workspaces) in $ENV_NAME: $ACCOUNTS"
 
+# AI assistant (Axoview's chat widget; docs/ai/README.md). off: hidden; on:
+# signed-in users; guests: everyone, also without an account (dev only until
+# guest rate limits and a budget exist). Unset = on for dev, off for prod.
+# Every flag is written explicitly; only chat (and guest) can be true here.
+# Diagram context, MCP, RAG and agent writes stay false until their stage ships.
+if [ -z "${AI_ASSISTANT:-}" ]; then
+  if [ "$ENV_NAME" = dev ]; then AI_ASSISTANT=on; else AI_ASSISTANT=off; fi
+fi
+AI_CHAT=false
+AI_GUEST=false
+case "$(tr '[:upper:]' '[:lower:]' <<<"$AI_ASSISTANT")" in
+  on|true) AI_ASSISTANT=on; AI_CHAT=true ;;
+  guests) AI_ASSISTANT=guests; AI_CHAT=true; AI_GUEST=true ;;
+  off|false) AI_ASSISTANT=off ;;
+  *) echo "::error::AI_ASSISTANT must be on, guests or off. Got: $AI_ASSISTANT"; exit 1 ;;
+esac
+if [ "$AI_ASSISTANT" = guests ] && [ "$ENV_NAME" = prod ]; then
+  echo "::error::AI_ASSISTANT=guests is not allowed in prod yet: guest access needs rate limits, a budget and an emergency shutoff first (docs/ai/README.md). Use on or off."
+  exit 1
+fi
+if [ "$AI_ASSISTANT" = on ] && [ "$ACCOUNTS" = off ]; then
+  echo "::warning title=AI assistant::AI_ASSISTANT is on but accounts are off in $ENV_NAME, so nobody is signed in and the assistant stays hidden."
+fi
+AI_SETTINGS=(
+  --from-literal=AI_CHAT_ENABLED="$AI_CHAT"
+  --from-literal=AI_GUEST_ENABLED="$AI_GUEST"
+  --from-literal=AI_DIAGRAM_CONTEXT_ENABLED=false
+  --from-literal=AI_MCP_ENABLED=false
+  --from-literal=AI_RAG_ENABLED=false
+  --from-literal=AI_AGENT_WRITE_ENABLED=false
+)
+echo "AI assistant in $ENV_NAME: $AI_ASSISTANT"
+
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
 BUNDLE_URL="oci://$REGISTRY/$ECR_DEPLOY_REPOSITORY"
@@ -179,6 +212,7 @@ if apply_configmap_if_changed axoview-runtime-config "$(kubectl -n "$APP_NS" cre
     --from-literal=COGNITO_ISSUER="$COGNITO_ISSUER" \
     --from-literal=AWS_REGION="$AWS_REGION" \
     ${ACCOUNT_SETTINGS[@]+"${ACCOUNT_SETTINGS[@]}"} \
+    ${AI_SETTINGS[@]+"${AI_SETTINGS[@]}"} \
     --dry-run=client -o json)"; then
   RUNTIME_CHANGED=true
 fi
