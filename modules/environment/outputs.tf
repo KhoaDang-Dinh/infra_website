@@ -76,3 +76,15 @@ output "google_redirect_uri" {
   description = "Authorized redirect URI for the Google Cloud OAuth client used by Cognito."
   value       = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com/oauth2/idpresponse"
 }
+
+output "mobile_app_config" {
+  description = "What the mobile app needs (docs/mobile-app.md); null without a mobile client."
+  value = local.mobile_enabled ? {
+    api_base_url       = "https://${var.domain_name}"
+    cognito_domain     = "https://${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
+    cognito_client_id  = aws_cognito_user_pool_client.mobile[0].id
+    redirect_uri       = local.mobile_redirect_uri
+    logout_uri         = local.mobile_logout_uri
+    identity_providers = [for p in local.identity_providers : p if p != "COGNITO"]
+  } : null
+}

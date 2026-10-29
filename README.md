@@ -103,7 +103,7 @@ Optional `ACCESS_CONTROL_MODE` switches that allowlist: `ON` (default, also when
 5. Axoview `dev` deploys the exact green SHA through its own AWS deployment workflow.
 6. Verify the dev site from an IP included in `DEV_ALLOWED_IPV4_CIDRS_JSON`.
 
-See [docs/runbook.md](docs/runbook.md). How it survives one AZ failure, and the CloudWatch alarms: [docs/observability.md](docs/observability.md). What it costs to run, and the Infracost check on pull requests and applies: [docs/cost.md](docs/cost.md). How to ship a breaking infrastructure change without downtime (expand/contract, canary, blue/green), and the Apply infrastructure inputs for it (`migration_mode`, `allow_replace`, `api_canary_image`, `api_canary_weight`): [docs/breaking-changes.md](docs/breaking-changes.md).
+See [docs/runbook.md](docs/runbook.md). Mobile app sign-in and API: [docs/mobile-app.md](docs/mobile-app.md). How it survives one AZ failure, and the CloudWatch alarms: [docs/observability.md](docs/observability.md). What it costs to run, and the Infracost check on pull requests and applies: [docs/cost.md](docs/cost.md). How to ship a breaking infrastructure change without downtime (expand/contract, canary, blue/green), and the Apply infrastructure inputs for it (`migration_mode`, `allow_replace`, `api_canary_image`, `api_canary_weight`): [docs/breaking-changes.md](docs/breaking-changes.md).
 
 ## Application contract
 

@@ -153,3 +153,14 @@ variable "canary_follow_latest" {
   type        = bool
   default     = false
 }
+
+variable "mobile_app_scheme" {
+  description = "Custom URL scheme of the mobile app (e.g. axoview). Creates a Cognito app client for it, returning to <scheme>://auth/callback. Empty: no mobile client."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.mobile_app_scheme == "" || (can(regex("^[a-z][a-z0-9+.-]{1,31}$", var.mobile_app_scheme)) && !contains(["http", "https", "javascript", "data", "file"], var.mobile_app_scheme))
+    error_message = "mobile_app_scheme must be a lower-case URL scheme such as axoview, and not http(s), javascript, data or file."
+  }
+}
