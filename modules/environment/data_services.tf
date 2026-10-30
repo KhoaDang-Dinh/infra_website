@@ -186,3 +186,22 @@ resource "aws_iam_role_policy" "app_ai_nova" {
     }]
   })
 }
+
+# Guardrail checks are mandatory in the app before and after a model call.
+# Their AWS permission is independently gated on both the AI feature and
+# a configured guardrail identifier. No guardrail is provisioned by this PR.
+resource "aws_iam_role_policy" "app_ai_guardrail" {
+  count = var.ai_nova_enabled && var.ai_guardrail_id != "" ? 1 : 0
+  name  = "${local.name}-app-ai-guardrail"
+  role  = aws_iam_role.app.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "ApplyApprovedGuardrail"
+      Effect   = "Allow"
+      Action   = ["bedrock:ApplyGuardrail"]
+      Resource = "arn:aws:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:guardrail/${var.ai_guardrail_id}"
+    }]
+  })
+}
