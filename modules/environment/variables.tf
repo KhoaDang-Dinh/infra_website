@@ -181,3 +181,14 @@ variable "ai_nova_model_id" {
     error_message = "Only the approved Nova v1 text model identifiers are permitted."
   }
 }
+
+variable "ai_guardrail_id" {
+  description = "Existing approved Bedrock Guardrail ID for ApplyGuardrail; empty disables IAM grant."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ai_guardrail_id == "" || can(regex("^[a-z0-9]{1,64}$", var.ai_guardrail_id))
+    error_message = "ai_guardrail_id must be an existing guardrail ID."
+  }
+}
