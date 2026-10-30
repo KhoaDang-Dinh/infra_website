@@ -14,6 +14,10 @@ explains it), so CloudWatch says why, not only that it failed:
   smoke_test_failed      the in-cluster API smoke test (PostSync) failed
   frontend_publish_failed the S3/CloudFront publish (PostSync) failed
 
+and one line per API pod, with the kubelet's own words for a failure:
+
+  axoview_release_pod pod=<name> phase=<p> ready=<bool> restarts=<n> state=<s> last=<s> image=<tag> message=<text>
+
 change is one of:
   rollout   the API moved to a new version in this sync
   rollback  the API moved back to a version it ran before (Kubernetes reuses
@@ -158,6 +162,33 @@ def failure_reasons(deployment, pods, smoke_job, frontend_job):
     return ",".join(reason.replace(" ", "_") for reason in reasons) or "-"
 
 
+def pod_lines(pods):
+    """One axoview_release_pod line per API pod: state, restarts and why it is not running."""
+    lines = []
+    for pod in pods:
+        status = pod.get("status", {})
+        api = next((c for c in status.get("containerStatuses", []) if c.get("name") == "api"), {})
+        state = api.get("state", {})
+        if "waiting" in state:
+            now, message = "waiting:" + state["waiting"].get("reason", "?"), state["waiting"].get("message", "")
+        elif "terminated" in state:
+            t = state["terminated"]
+            now, message = f"terminated:{t.get('reason', '?')}/{t.get('exitCode', '?')}", t.get("message", "")
+        elif "running" in state:
+            now, message = "running", ""
+        else:
+            now = "none"
+            message = next((c.get("message", "") for c in status.get("conditions", []) if c.get("status") == "False" and c.get("message")), "")
+        last = api.get("lastState", {}).get("terminated")
+        last_text = f"{last.get('reason', '?')}/{last.get('exitCode', '?')}" if last else "-"
+        lines.append(
+            f"axoview_release_pod pod={pod.get('metadata', {}).get('name', '?')} phase={status.get('phase', '?')} "
+            f"ready={str(bool(api.get('ready'))).lower()} restarts={api.get('restartCount', 0)} state={now} last={last_text} "
+            f"image={tag(api.get('image', ''))} message={' '.join(message.split())[:300] or '-'}"
+        )
+    return lines
+
+
 def get(path, token, context):
     request = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(request, context=context, timeout=10) as response:
@@ -192,6 +223,7 @@ def main():
         except urllib.error.HTTPError:
             smoke_job = None
         line += " reason=" + failure_reasons(deployment, pods, smoke_job, frontend_job)
+        line = "\n".join([line] + pod_lines(pods))
     print(line, flush=True)
 
 
