@@ -376,6 +376,16 @@ resource "aws_cloudwatch_dashboard" "observability" {
           region = var.aws_region
           query  = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
         }
+      },
+      {
+        # release-report.py appends reason=<r>[,<r>...] to failed syncs; lines
+        # from before that have an empty reason.
+        type = "log", x = 0, y = 58, width = 24, height = 5
+        properties = {
+          title  = "Failed syncs and why (api_image_not_set, api_pods:<reason>, smoke_test_failed, frontend_publish_failed)", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | filter @message like /axoview_release change=failed/ | parse @message /api=(?<api>\\S+) .*ready=(?<ready>[0-9]+\\/[0-9]+)(?<rest>[^\"]*)/ | fields replace(rest, \" reason=\", \"\") as reason | sort @timestamp desc | limit 20 | display @timestamp, api, ready, reason"
+        }
       }
     ]
   })

@@ -6,6 +6,14 @@ its ReplicaSets (read-only RBAC) and prints one line the dashboard parses:
 
   axoview_release change=<c> api=<tag> frontend=<tag> commit=<sha12> revision=<n> previous_api=<tag> ready=<a>/<d>
 
+A failed sync also ends with reason=<r>[,<r>...] (no spaces; - when nothing
+explains it), so CloudWatch says why, not only that it failed:
+  api_image_not_set      the API still has the placeholder image (dev: Image
+                         Updater has not pinned a release yet)
+  api_pods:<Reason>      API pods waiting, e.g. ImagePullBackOff, CrashLoopBackOff
+  smoke_test_failed      the in-cluster API smoke test (PostSync) failed
+  frontend_publish_failed the S3/CloudFront publish (PostSync) failed
+
 change is one of:
   rollout   the API moved to a new version in this sync
   rollback  the API moved back to a version it ran before (Kubernetes reuses
@@ -31,6 +39,7 @@ SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 API = "https://kubernetes.default.svc"
 DEPLOYMENT = "axoview-api"
 FRONTEND_JOB = "axoview-frontend-publish"
+SMOKE_JOB = "axoview-api-smoke-test"
 REVISION = "deployment.kubernetes.io/revision"
 REVISION_HISTORY = "deployment.kubernetes.io/revision-history"
 # A rollout finished within this window counts as part of this sync.
@@ -126,6 +135,29 @@ def report(mode, deployment, replicasets, frontend_job, now):
     )
 
 
+def job_failed(job):
+    return any(c.get("type") == "Failed" and c.get("status") == "True" for c in (job or {}).get("status", {}).get("conditions", []))
+
+
+def failure_reasons(deployment, pods, smoke_job, frontend_job):
+    """Why a sync failed, as comma-separated tokens without spaces ("-" if unknown)."""
+    reasons = []
+    if tag(api_image(deployment.get("spec", {}).get("template", {}))) == "latest":
+        reasons.append("api_image_not_set")
+    waiting = sorted({
+        status["state"]["waiting"].get("reason", "Waiting")
+        for pod in pods
+        for status in pod.get("status", {}).get("containerStatuses", [])
+        if status.get("state", {}).get("waiting")
+    })
+    reasons += [f"api_pods:{reason}" for reason in waiting if reason != "ContainerCreating"]
+    if job_failed(smoke_job):
+        reasons.append("smoke_test_failed")
+    if job_failed(frontend_job):
+        reasons.append("frontend_publish_failed")
+    return ",".join(reason.replace(" ", "_") for reason in reasons) or "-"
+
+
 def get(path, token, context):
     request = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(request, context=context, timeout=10) as response:
@@ -149,7 +181,18 @@ def main():
     except urllib.error.HTTPError:
         frontend_job = None
 
-    print(report(mode, deployment, replicasets, frontend_job, datetime.now(timezone.utc)), flush=True)
+    line = report(mode, deployment, replicasets, frontend_job, datetime.now(timezone.utc))
+    if mode == "failed":
+        try:
+            pods = get(f"/api/v1/namespaces/{namespace}/pods?labelSelector=app%3D{DEPLOYMENT}", token, context)["items"]
+        except urllib.error.HTTPError:
+            pods = []
+        try:
+            smoke_job = get(f"/apis/batch/v1/namespaces/{namespace}/jobs/{SMOKE_JOB}", token, context)
+        except urllib.error.HTTPError:
+            smoke_job = None
+        line += " reason=" + failure_reasons(deployment, pods, smoke_job, frontend_job)
+    print(line, flush=True)
 
 
 if __name__ == "__main__":
