@@ -81,6 +81,13 @@ resource "aws_dynamodb_table" "app" {
     type = "S"
   }
 
+  # Axoview AI conversation and request-counter rows may carry expiresAt.
+  # Enabling TTL does not alter existing diagram rows or their retention.
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+
   point_in_time_recovery {
     enabled = true
   }
