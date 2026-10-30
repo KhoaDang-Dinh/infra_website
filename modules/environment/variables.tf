@@ -164,3 +164,20 @@ variable "mobile_app_scheme" {
     error_message = "mobile_app_scheme must be a lower-case URL scheme such as axoview, and not http(s), javascript, data or file."
   }
 }
+
+variable "ai_nova_enabled" {
+  description = "Grant the Axoview API Pod Identity permission to invoke approved Nova model. Keep false in prod until reviewed."
+  type        = bool
+  default     = false
+}
+
+variable "ai_nova_model_id" {
+  description = "Allowlisted Bedrock Nova model identifier (region must support this model)."
+  type        = string
+  default     = "amazon.nova-lite-v1:0"
+
+  validation {
+    condition     = contains(["amazon.nova-micro-v1:0", "amazon.nova-lite-v1:0", "amazon.nova-pro-v1:0"], var.ai_nova_model_id)
+    error_message = "Only the approved Nova v1 text model identifiers are permitted."
+  }
+}
