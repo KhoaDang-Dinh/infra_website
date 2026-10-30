@@ -28,8 +28,12 @@ rules:
     verbs: ["list"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    resourceNames: ["axoview-frontend-publish"]
+    resourceNames: ["axoview-frontend-publish", "axoview-api-smoke-test"]
     verbs: ["get"]
+  # The reason= of a failed sync: why the API pods are waiting.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

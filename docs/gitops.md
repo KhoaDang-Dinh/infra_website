@@ -58,7 +58,7 @@ bundle's version back. The HPA's replica count is the exception (ignored on purp
 | `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild |
 | Sign-in and cloud workspaces (`AUTH_MODE=cognito`, S3/DynamoDB storage, realtime sync) | `axoview-runtime-config`, switched by `ACCOUNTS` in `argocd-bootstrap.sh`: on in both environments unless the repository variable `PROD_ACCOUNTS` / `DEV_ACCOUNTS` is `off` | builds before `master-6987277` reject `AUTH_MODE=cognito`: set `PROD_ACCOUNTS=off` before rolling prod back to one |
 | Prod autoscaling and pod size | `deploy/k8s/overlays/prod/patch-hpa.yaml`, `patch-api-resources.yaml` (kept by `write-overlay.sh` on every promotion): 2-6 pods, up when CPU or memory averages 90% of the request, down after 5 minutes below 65% | dev keeps the base HPA (2-6, CPU 60%) |
-| Release tracking (rollout, rollback, restart, failed sync, running version) | `deploy/k8s/base/release-report.yaml` + `.py`: PostSync and SyncFail hooks plus a 6-hourly heartbeat log one `axoview_release` line each; the `<cluster>-observability` CloudWatch dashboard shows "Running now", the history and releases per day | read-only RBAC, logs only, no AWS access |
+| Release tracking (rollout, rollback, restart, failed sync, running version) | `deploy/k8s/base/release-report.yaml` + `.py`: PostSync and SyncFail hooks plus a 6-hourly heartbeat log one `axoview_release` line each; a failed sync adds `reason=` (`api_image_not_set`, `api_pods:<reason>`, `smoke_test_failed`, `frontend_publish_failed`). The `<cluster>-observability` CloudWatch dashboard shows "Running now", the history, releases per day and "Failed syncs and why" | read-only RBAC, logs only, no AWS access |
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
 | Image Updater (dev only) | chart `argocd-image-updater` 1.3.2 (v1.3.1), `deploy/k8s/argocd/image-updater-values.yaml` | same |
 | Registry access for Argo CD | CronJob `argocd/argocd-ecr-token`, every 6 h, Pod Identity role `axoview-<env>-argocd-ecr` (read `axoview-deploy` only) | short-lived token, nothing stored |
@@ -74,8 +74,18 @@ and then runs `argocd-bootstrap.sh` in its **argocd** job (deployer role). That 
 idempotent: ConfigMaps from SSM (restarting the API when they changed), Argo CD,
 the ECR-token CronJob (run once immediately), Image Updater in dev, and the
 Application. After a destroy and re-apply, prod comes back on the pins in Git; dev
-starts without pins and Image Updater sets the newest release within minutes. The
-frontend Job republishes the frontend into the new bucket either way.
+starts on the newest `dev-<sha>`/`master-<sha>` release in ECR (the job sets it once,
+so the first sync never runs on the placeholder images) and Image Updater keeps it
+current from there. The frontend Job republishes the frontend into the new bucket
+either way.
+
+The job then **waits for Argo CD** (up to 15 minutes, `ARGO_WAIT_SECONDS`) and ends
+with one line: `Deployed: sync=… health=… operation=… images=…`, or an error. On a
+failed or stuck sync it fails, and its warnings say why: Argo CD's operation
+message, the resources and hooks that did not sync, the API pods' state (for
+example `ImagePullBackOff`), the last log lines of failed Jobs (smoke test,
+frontend publish), recent warning events and, in dev, Image Updater errors. A sync
+that failed before the run and that Argo CD is not retrying is started once more.
 
 Prod's Application is only created once `overlays/prod` is pinned to a master
 release, so prod never deploys placeholders. After merging the first promotion PR,

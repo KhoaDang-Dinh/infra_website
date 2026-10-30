@@ -231,3 +231,89 @@ resource "aws_cloudwatch_metric_alarm" "nat_errors" {
     }
   }
 }
+
+# --- Container health (Container Insights, enhanced observability) ---------------
+# The amazon-cloudwatch-observability add-on publishes per-workload container
+# states. A deployment that cannot start its containers shows up here within
+# minutes, by cause, instead of only as an old site or a failed sync.
+locals {
+  api_pod_dimensions = {
+    ClusterName = aws_eks_cluster.this.name
+    Namespace   = "axoview"
+    PodName     = "axoview-api"
+  }
+  where_to_look = "Dashboard ${aws_eks_cluster.this.name}-observability, section Container health; logs: /aws/containerinsights/${aws_eks_cluster.this.name}/application."
+
+  api_container_alarms = {
+    crash-looping = {
+      metric  = "pod_container_status_waiting_reason_crash_loop_back_off"
+      minutes = 3
+      what    = "API containers are in CrashLoopBackOff: they start and exit again (bad config, a crash on boot, a missing dependency)."
+    }
+    image-pull-failing = {
+      metric  = "pod_container_status_waiting_reason_image_pull_error"
+      minutes = 5
+      what    = "API pods cannot pull their image (ErrImagePull / ImagePullBackOff): wrong tag, a placeholder image, or no ECR access."
+    }
+    config-error = {
+      metric  = "pod_container_status_waiting_reason_create_container_config_error"
+      minutes = 3
+      what    = "API containers cannot be created from their config (CreateContainerConfigError): a missing ConfigMap, Secret or key."
+    }
+    oom-killed = {
+      metric  = "pod_container_status_terminated_reason_oom_killed"
+      minutes = 1
+      what    = "An API container was killed for running out of memory (OOMKilled): its memory limit is too low for the load."
+    }
+  }
+
+  # Argo CD PostSync hooks: the frontend only reaches S3 after both succeed.
+  deploy_hook_alarms = {
+    smoke-test-failed       = { job = "axoview-api-smoke-test", what = "The in-cluster API smoke test failed after a sync, so the new release was not published (the site keeps the old frontend)." }
+    frontend-publish-failed = { job = "axoview-frontend-publish", what = "Publishing the frontend to S3 / invalidating CloudFront failed after a sync (the site keeps the old frontend)." }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "api_containers" {
+  for_each = local.api_container_alarms
+
+  alarm_name        = "${local.name}-api-${each.key}"
+  alarm_description = "${each.value.what} ${local.where_to_look}"
+  namespace         = "ContainerInsights"
+  metric_name       = each.value.metric
+  dimensions        = local.api_pod_dimensions
+  statistic         = "Maximum"
+  period            = 60
+
+  evaluation_periods  = each.value.minutes
+  datapoints_to_alarm = each.value.minutes
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
+resource "aws_cloudwatch_metric_alarm" "deploy_hooks" {
+  for_each = local.deploy_hook_alarms
+
+  alarm_name        = "${local.name}-deploy-${each.key}"
+  alarm_description = "${each.value.what} The failed Job stays until the next sync, so this clears when a sync succeeds. ${local.where_to_look}"
+  namespace         = "ContainerInsights"
+  metric_name       = "pod_status_failed"
+  dimensions = {
+    ClusterName = aws_eks_cluster.this.name
+    Namespace   = "axoview"
+    PodName     = each.value.job
+  }
+  statistic = "Maximum"
+  period    = 60
+
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}

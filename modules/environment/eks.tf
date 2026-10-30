@@ -185,6 +185,18 @@ resource "aws_eks_addon" "cloudwatch_observability" {
 locals {
   application_log_group = "/aws/containerinsights/${aws_eks_cluster.this.name}/application"
 
+  # Container Insights (enhanced observability) per-workload dimensions of the
+  # API Deployment, and the container states that mean a failing deployment
+  # (the same ones alarms.tf alarms on).
+  api_pod_metric_dims = ["ClusterName", aws_eks_cluster.this.name, "Namespace", "axoview", "PodName", "axoview-api"]
+  api_container_problem_metrics = [
+    { metric = "pod_container_status_waiting_reason_crash_loop_back_off", label = "CrashLoopBackOff" },
+    { metric = "pod_container_status_waiting_reason_image_pull_error", label = "image pull error" },
+    { metric = "pod_container_status_waiting_reason_create_container_config_error", label = "config error" },
+    { metric = "pod_container_status_waiting_reason_start_error", label = "start error" },
+    { metric = "pod_container_status_terminated_reason_oom_killed", label = "OOMKilled" },
+  ]
+
   # Parses the release reporter's line (deploy/k8s/base/release-report.py):
   # axoview_release change=<c> api=<tag> frontend=<tag> commit=<sha> revision=<n> previous_api=<tag> ready=<a>/<d>
   release_parse = "filter @message like /axoview_release change=/ | parse @message /change=(?<change>[a-z]+) api=(?<api>\\S+) frontend=(?<frontend>\\S+) commit=(?<commit>\\S+) revision=(?<revision>[0-9]+) previous_api=(?<previous_api>\\S+) ready=(?<ready>[0-9]+\\/[0-9]+)/"
@@ -229,7 +241,72 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "log", x = 0, y = 12, width = 12, height = 6
+        type = "text", x = 0, y = 12, width = 24, height = 1
+        properties = {
+          markdown = "## Container health · alarms: `${local.name}-api-*`, `${local.name}-deploy-*` (modules/environment/alarms.tf)"
+        }
+      },
+      {
+        type = "metric", x = 0, y = 13, width = 14, height = 3
+        properties = {
+          title   = "API containers in a problem state now (should all be 0)", view = "singleValue"
+          region  = var.aws_region, period = 60, stat = "Maximum"
+          metrics = [for m in local.api_container_problem_metrics : concat(["ContainerInsights", m.metric], local.api_pod_metric_dims, [{ label = m.label }])]
+        }
+      },
+      {
+        type = "metric", x = 14, y = 13, width = 10, height = 3
+        properties = {
+          title  = "API pods: ready, pending, failed, restarts (5 min)", view = "singleValue"
+          region = var.aws_region, period = 300, stat = "Maximum"
+          metrics = [
+            concat(["ContainerInsights", "pod_status_ready"], local.api_pod_metric_dims, [{ label = "ready" }]),
+            concat(["ContainerInsights", "pod_status_pending"], local.api_pod_metric_dims, [{ label = "pending" }]),
+            concat(["ContainerInsights", "pod_status_failed"], local.api_pod_metric_dims, [{ label = "failed" }]),
+            concat(["ContainerInsights", "pod_number_of_container_restarts"], local.api_pod_metric_dims, [{ label = "restarts" }]),
+          ]
+        }
+      },
+      {
+        type = "metric", x = 0, y = 16, width = 12, height = 6
+        properties = {
+          title  = "API container problems over time (any line above 0 is a failing deployment)", view = "timeSeries"
+          region = var.aws_region, period = 60, stat = "Maximum"
+          metrics = concat(
+            [for m in local.api_container_problem_metrics : concat(["ContainerInsights", m.metric], local.api_pod_metric_dims, [{ label = m.label }])],
+            [concat(["ContainerInsights", "pod_number_of_container_restarts"], local.api_pod_metric_dims, [{ label = "restarts" }])],
+          )
+          yAxis = { left = { min = 0 } }
+        }
+      },
+      {
+        # release-report.py appends reason=<r>[,<r>...] to failed syncs; lines
+        # from before that have an empty reason.
+        type = "log", x = 12, y = 16, width = 12, height = 6
+        properties = {
+          title  = "Failed syncs and why (api_image_not_set, api_pods:<reason>, smoke_test_failed, frontend_publish_failed)", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | filter @message like /axoview_release change=failed/ | parse @message /api=(?<api>\\S+) .*ready=(?<ready>[0-9]+\\/[0-9]+)(?<rest>[^\"]*)/ | fields replace(rest, \" reason=\", \"\") as reason | sort @timestamp desc | limit 20 | display @timestamp, api, ready, reason"
+        }
+      },
+      {
+        type = "log", x = 0, y = 22, width = 12, height = 6
+        properties = {
+          title  = "Deployment steps: smoke test, frontend publish, release report (newest first)", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | filter kubernetes.namespace_name = \"axoview\" and kubernetes.pod_name like /^axoview-(api-smoke-test|frontend-publish|release-)/ | sort @timestamp desc | limit 60 | display @timestamp, kubernetes.pod_name, log"
+        }
+      },
+      {
+        type = "log", x = 12, y = 22, width = 12, height = 6
+        properties = {
+          title  = "Important log lines: errors, failures, warnings in Axoview and Argo CD", view = "table"
+          region = var.aws_region
+          query  = "SOURCE '${local.application_log_group}' | filter kubernetes.namespace_name in [\"axoview\", \"argocd\"] | filter log like /(?i)(fatal|panic|error|exception|unhandled|failed|denied|refused|timed out|oomkilled|backoff|level=warn)/ | filter log not like /errors=0|axoview_release change=(rollout|rollback|restart|unchanged|current) / | parse log /(?i)(?<level>fatal|panic|error|exception|unhandled|failed|denied|refused|timed out|oomkilled|backoff|warn)/ | sort @timestamp desc | limit 100 | display @timestamp, level, kubernetes.namespace_name, kubernetes.pod_name, log"
+        }
+      },
+      {
+        type = "log", x = 0, y = 28, width = 12, height = 6
         properties = {
           title  = "Releases per day", view = "bar", stacked = true
           region = var.aws_region
@@ -237,7 +314,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 12, y = 12, width = 12, height = 6
+        type = "metric", x = 12, y = 28, width = 12, height = 6
         properties = {
           title   = "API pods running (autoscaling 2-6; a rollout adds one, then replaces the old ones)", view = "timeSeries"
           region  = var.aws_region, period = 60, stat = "Maximum"
@@ -252,7 +329,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 0, y = 18, width = 24, height = 6
+        type = "metric", x = 0, y = 34, width = 24, height = 6
         properties = {
           title  = "API CPU and memory per pod (prod: % of request, what the autoscaler uses; scale up at 90%, down below 65%)", view = "timeSeries"
           region = var.aws_region, period = 60, stat = "Average"
@@ -270,7 +347,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 0, y = 24, width = 12, height = 6
+        type = "metric", x = 0, y = 40, width = 12, height = 6
         properties = {
           title  = "ALB requests per API pod (least outstanding requests keeps these close), canary requests and 5xx", view = "timeSeries"
           region = var.aws_region, period = 60, stat = "Sum"
@@ -283,7 +360,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 12, y = 24, width = 12, height = 6
+        type = "metric", x = 12, y = 40, width = 12, height = 6
         properties = {
           title  = "ALB healthy API pods and response time", view = "timeSeries"
           region = var.aws_region, period = 60
@@ -296,7 +373,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 0, y = 30, width = 12, height = 6
+        type = "metric", x = 0, y = 46, width = 12, height = 6
         properties = {
           title   = "Node CPU utilization", view = "timeSeries"
           region  = var.aws_region, period = 300
@@ -304,7 +381,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 12, y = 30, width = 12, height = 6
+        type = "metric", x = 12, y = 46, width = 12, height = 6
         properties = {
           title   = "Node memory utilization", view = "timeSeries"
           region  = var.aws_region, period = 300
@@ -312,7 +389,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 0, y = 36, width = 12, height = 6
+        type = "metric", x = 0, y = 52, width = 12, height = 6
         properties = {
           title  = "Axoview container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
@@ -325,7 +402,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "metric", x = 12, y = 36, width = 12, height = 6
+        type = "metric", x = 12, y = 52, width = 12, height = 6
         properties = {
           title  = "Argo CD container restarts", view = "timeSeries"
           region = var.aws_region, period = 300
@@ -338,7 +415,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "alarm", x = 0, y = 42, width = 12, height = 6
+        type = "alarm", x = 0, y = 58, width = 12, height = 6
         properties = {
           title = "Alarms (modules/environment/alarms.tf)"
           alarms = concat(
@@ -355,11 +432,13 @@ resource "aws_cloudwatch_dashboard" "observability" {
             aws_cloudwatch_metric_alarm.canary_errors[*].arn,
             aws_cloudwatch_metric_alarm.canary_latency[*].arn,
             aws_cloudwatch_metric_alarm.canary_unhealthy[*].arn,
+            [for alarm in aws_cloudwatch_metric_alarm.api_containers : alarm.arn],
+            [for alarm in aws_cloudwatch_metric_alarm.deploy_hooks : alarm.arn],
           )
         }
       },
       {
-        type = "metric", x = 12, y = 42, width = 12, height = 6
+        type = "metric", x = 12, y = 58, width = 12, height = 6
         properties = {
           title  = "Healthy API pods per AZ (one line at 0 = that AZ is down or pods are not spread)", view = "timeSeries"
           region = var.aws_region, period = 60, stat = "Minimum"
@@ -370,11 +449,11 @@ resource "aws_cloudwatch_dashboard" "observability" {
         }
       },
       {
-        type = "log", x = 0, y = 48, width = 24, height = 10
+        type = "log", x = 0, y = 64, width = 24, height = 10
         properties = {
           title  = "Axoview and Argo CD container logs", view = "table"
           region = var.aws_region
-          query  = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | fields @timestamp, k8s.namespace.name, k8s.pod.name, k8s.container.name, @message | filter k8s.namespace.name in [\"axoview\", \"argocd\"] | sort @timestamp desc | limit 100"
+          query  = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | filter kubernetes.namespace_name in [\"axoview\", \"argocd\"] | fields @timestamp, kubernetes.namespace_name, kubernetes.pod_name, kubernetes.container_name, log | sort @timestamp desc | limit 100"
         }
       }
     ]
