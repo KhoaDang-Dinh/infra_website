@@ -160,3 +160,22 @@ resource "aws_eks_pod_identity_association" "app" {
 
   depends_on = [aws_eks_addon.pod_identity]
 }
+
+# Phase 2 AI: no Bedrock access in prod or on unused deployments.
+# The model identifier is intentionally allowlisted and restricted to the
+# environment's selected region; the existing EKS Pod Identity role is reused.
+resource "aws_iam_role_policy" "app_ai_nova" {
+  count = var.ai_nova_enabled ? 1 : 0
+  name  = "${local.name}-app-ai-nova"
+  role  = aws_iam_role.app.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "InvokeApprovedNovaModel"
+      Effect   = "Allow"
+      Action   = ["bedrock:InvokeModel"]
+      Resource = "arn:aws:bedrock:${var.aws_region}::foundation-model/${var.ai_nova_model_id}"
+    }]
+  })
+}
