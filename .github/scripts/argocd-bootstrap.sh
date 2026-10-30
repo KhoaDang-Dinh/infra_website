@@ -607,9 +607,13 @@ if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/check-k8s-manifests.sh" --
   exit 0
 fi
 
-# Never put spec.source.kustomize here: in dev, Image Updater owns it, and this
-# apply leaves fields it did not set alone.
-kubectl apply -f - <<EOF
+# Never put spec.source.kustomize in this manifest: in dev, Image Updater owns
+# it, and kubectl apply leaves fields it did not set alone. (The dev seed below
+# sets it once, with create/patch, which apply does not track.)
+SYNC_STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+APP_EXISTED=false
+kubectl -n "$ARGOCD_NS" get application axoview >/dev/null 2>&1 && APP_EXISTED=true
+cat > "$tmp/application.yaml" <<EOF
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -648,10 +652,172 @@ spec:
         maxDuration: 2m
 EOF
 
+# Dev's base manifests carry placeholder images (axoview-api, axoview-frontend)
+# until Image Updater pins a release on the Application. A new Application
+# would sync those first, and that sync can only fail (ImagePullBackOff, no
+# smoke test, no frontend): start it on the newest release in ECR instead.
+# Image Updater takes over from there.
+newest_release_tag() {   # newest_release_tag <repository>: newest dev-/master-<sha> by push time
+  { aws ecr describe-images --region "$AWS_REGION" --repository-name "$1" \
+      --filter tagStatus=TAGGED --output json 2>/dev/null || echo '{}'; } \
+    | jq -r '[.imageDetails[]? | select(.imageTags != null)
+              | {at: .imagePushedAt, tag: (.imageTags[] | select(test("^(dev|master)-[0-9a-f]{40}$")))}]
+             | sort_by(.at) | last | .tag // empty'
+}
+SEED_IMAGES='[]'
+if [ "$ENV_NAME" = dev ]; then
+  PINNED="$(kubectl -n "$ARGOCD_NS" get application axoview -o json 2>/dev/null | jq '.spec.source.kustomize.images // [] | length' || echo 0)"
+  if [ "${PINNED:-0}" -eq 0 ]; then
+    API_TAG="$(newest_release_tag "$ECR_REPOSITORY")"
+    FRONTEND_TAG="$API_TAG"
+    if [ -n "$API_TAG" ] && ! aws ecr describe-images --region "$AWS_REGION" --repository-name "$ECR_FRONTEND_REPOSITORY" \
+        --image-ids imageTag="$API_TAG" >/dev/null 2>&1; then
+      FRONTEND_TAG="$(newest_release_tag "$ECR_FRONTEND_REPOSITORY")"
+    fi
+    if [ -n "$API_TAG" ] && [ -n "$FRONTEND_TAG" ]; then
+      SEED_IMAGES="$(jq -cn --arg api "axoview-api=$REGISTRY/$ECR_REPOSITORY:$API_TAG" \
+        --arg fe "axoview-frontend=$REGISTRY/$ECR_FRONTEND_REPOSITORY:$FRONTEND_TAG" '[$api, $fe]')"
+      echo "Dev starts on the newest release in ECR: api $API_TAG, frontend $FRONTEND_TAG (Image Updater keeps it current)."
+    else
+      echo "::warning title=No release image::ECR has no dev-<sha> or master-<sha> image in $ECR_REPOSITORY / $ECR_FRONTEND_REPOSITORY yet. Run Push images to ECR in the Axoview repository; until then the dev Application cannot deploy."
+    fi
+  fi
+fi
+
+if [ "$APP_EXISTED" = false ] && [ "$SEED_IMAGES" != '[]' ]; then
+  # create (not apply) keeps the seed out of last-applied, so later applies
+  # never remove Image Updater's pins.
+  kubectl create -f "$tmp/application.yaml" --dry-run=client -o json \
+    | jq --argjson images "$SEED_IMAGES" '.spec.source.kustomize.images = $images' \
+    | kubectl create -f - >/dev/null
+else
+  kubectl apply -f "$tmp/application.yaml" >/dev/null
+  if [ "$SEED_IMAGES" != '[]' ]; then
+    kubectl -n "$ARGOCD_NS" patch application axoview --type merge \
+      -p "$(jq -cn --argjson images "$SEED_IMAGES" '{spec: {source: {kustomize: {images: $images}}}}')" >/dev/null
+  fi
+fi
+
 # New SSM values (e.g. a rebuilt Cognito pool) only reach running pods on restart.
 if [ "$RUNTIME_CHANGED" = true ] && kubectl -n "$APP_NS" get deployment axoview-api >/dev/null 2>&1; then
   kubectl -n "$APP_NS" rollout restart deployment/axoview-api
 fi
 kubectl -n "$ARGOCD_NS" annotate application axoview argocd.argoproj.io/refresh=normal --overwrite >/dev/null
 echo "Argo CD Application axoview follows $BUNDLE_URL:$ENV_NAME ($OVERLAY)."
-[ "$ALB_ROLLOUT_FAILED" = false ] && [ "$CANARY_FAILED" = false ] || exit 1
+
+# --- 7. Wait for Argo CD and say what it deployed ------------------------------
+# Until now this job ended once the Application existed, so a failed sync only
+# showed up as an old site. Wait for the sync to settle, print what runs, and
+# fail with the reason when it does not deploy. A sync that failed before this
+# run and is not being retried is started again once.
+ARGO_SYNC_FAILED=false
+ARGO_WAIT_SECONDS="${ARGO_WAIT_SECONDS:-900}"
+
+argo_summary() {   # argo_summary <application json>
+  jq -r '"sync=\(.status.sync.status // "-") health=\(.status.health.status // "-") operation=\(.status.operationState.phase // "none")"
+         + " images=\([.status.summary.images[]? | split("/") | last] | join(",") | if . == "" then "-" else . end)"' <<<"$1"
+}
+
+note_if_any() {   # note_if_any <title>: annotate stdin, unless it is empty
+  local text
+  text="$(cat)"
+  [ -n "$text" ] && annotate "$1" <<<"$text"
+  return 0
+}
+
+argo_sync_diagnostics() {   # argo_sync_diagnostics <application json>; never fails
+  local app="$1" failed_jobs job
+  { jq -r '.status.operationState.message // empty' <<<"$app" || true; } | note_if_any "Argo CD operation message"
+  { jq -r '.status.operationState.syncResult.resources[]?
+          | select((.status // "") != "Synced" or (.hookPhase // "") == "Failed" or (.hookPhase // "") == "Error")
+          | "\(.kind)/\(.name) \(.hookType // "") \(.hookPhase // .status // "") \(.message // "")"' <<<"$app" || true; } \
+    | note_if_any "Resources and hooks that did not sync"
+  { jq -r '.status.resources[]? | select(.health and .health.status != "Healthy")
+          | "\(.kind)/\(.name) \(.health.status) \(.health.message // "")"' <<<"$app" || true; } \
+    | note_if_any "Unhealthy resources"
+  { kubectl -n "$APP_NS" get pods -l app=axoview-api -o json 2>/dev/null \
+      | jq -r '.items[] | "\(.metadata.name) \(.status.phase) " + ([.status.containerStatuses[]? | "\(.name): \(.state.waiting.reason // .state.terminated.reason // "running") \(.state.waiting.message // "" | .[0:160]) image=\(.image | split("/") | last)"] | join("; "))' \
+      || true; } | note_if_any "API pods"
+  failed_jobs="$({ kubectl -n "$APP_NS" get jobs -o json 2>/dev/null \
+    | jq -r '.items[] | select([.status.conditions[]? | select(.type == "Failed" and .status == "True")] | length > 0) | .metadata.name' \
+    || true; })"
+  for job in $failed_jobs; do
+    { kubectl -n "$APP_NS" logs "job/$job" --all-containers --tail=25 2>&1 || true; } | note_if_any "Failed job $job (last log lines)"
+  done
+  { kubectl -n "$APP_NS" get events --field-selector type=Warning --sort-by=.lastTimestamp 2>&1 | tail -10 || true; } \
+    | note_if_any "Warning events in $APP_NS"
+  if [ "$ENV_NAME" = dev ]; then
+    { kubectl -n "$ARGOCD_NS" logs -l app.kubernetes.io/name=argocd-image-updater --tail=300 2>&1 \
+        | grep -iE 'level=(error|warn)' | tail -8 | cut -c1-400 || true; } | note_if_any "Image Updater errors"
+  fi
+  return 0
+}
+
+RESYNC_REQUESTED=false
+DEGRADED_CHECKS=0
+APP_JSON='{}'
+deadline=$(( $(date +%s) + ARGO_WAIT_SECONDS ))
+outcome=timeout
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  APP_JSON="$(kubectl -n "$ARGOCD_NS" get application axoview -o json 2>/dev/null || echo '{}')"
+  PHASE="$(jq -r '.status.operationState.phase // "none"' <<<"$APP_JSON")"
+  FINISHED="$(jq -r '.status.operationState.finishedAt // ""' <<<"$APP_JSON")"
+  SYNC="$(jq -r '.status.sync.status // "Unknown"' <<<"$APP_JSON")"
+  HEALTH="$(jq -r '.status.health.status // "Unknown"' <<<"$APP_JSON")"
+  PINS="$(jq '.spec.source.kustomize.images // [] | length' <<<"$APP_JSON")"
+  # Argo CD removes the refresh annotation once it has compared the new
+  # bundle; before that, Synced/Healthy may still describe the old release.
+  if [ "$(jq -r '.metadata.annotations["argocd.argoproj.io/refresh"] // empty' <<<"$APP_JSON")" != "" ]; then
+    sleep 5; continue
+  fi
+  if [ "$ENV_NAME" = dev ] && [ "$PINS" -eq 0 ]; then
+    sleep 10; continue   # no release image set yet: nothing deployable
+  fi
+  case "$PHASE" in
+    Running|Terminating) sleep 10; continue ;;
+    Failed|Error)
+      if [ -n "$FINISHED" ] && [[ "$FINISHED" > "$SYNC_STARTED" || "$FINISHED" == "$SYNC_STARTED" ]]; then
+        outcome=failed; break
+      fi
+      if [ "$SYNC" = OutOfSync ] && [ "$RESYNC_REQUESTED" = false ]; then
+        echo "The last sync ($FINISHED) failed and Argo CD is not retrying it: starting a new sync."
+        kubectl -n "$ARGOCD_NS" patch application axoview --type merge \
+          -p '{"operation":{"initiatedBy":{"username":"argocd-bootstrap"},"sync":{"syncStrategy":{"hook":{}}}}}' >/dev/null
+        RESYNC_REQUESTED=true
+      fi
+      sleep 10; continue ;;
+  esac
+  if [ "$SYNC" = Synced ] && [ "$HEALTH" = Healthy ]; then
+    outcome=deployed; break
+  fi
+  # Synced but Degraded with nothing running for 3 minutes: it will not heal.
+  if [ "$SYNC" = Synced ] && [ "$HEALTH" = Degraded ]; then
+    DEGRADED_CHECKS=$((DEGRADED_CHECKS + 1))
+    [ "$DEGRADED_CHECKS" -ge 18 ] && { outcome=failed; break; }
+  else
+    DEGRADED_CHECKS=0
+  fi
+  sleep 10
+done
+
+# Report the state that decided the outcome; on a timeout, the latest one.
+[ "$outcome" = timeout ] && APP_JSON="$(kubectl -n "$ARGOCD_NS" get application axoview -o json 2>/dev/null || echo '{}')"
+SUMMARY="$(argo_summary "$APP_JSON")"
+case "$outcome" in
+  deployed)
+    echo "::notice title=Argo CD $ENV_NAME::Deployed: $SUMMARY" ;;
+  failed)
+    echo "::error title=Argo CD $ENV_NAME::The sync failed: $SUMMARY. The warnings below say which resource or hook failed and why."
+    argo_sync_diagnostics "$APP_JSON"
+    ARGO_SYNC_FAILED=true ;;
+  timeout)
+    if [ "$ENV_NAME" = dev ] && [ "$(jq '.spec.source.kustomize.images // [] | length' <<<"$APP_JSON")" -eq 0 ]; then
+      echo "::error title=Argo CD $ENV_NAME::No release image is set on the dev Application after $((ARGO_WAIT_SECONDS / 60)) minutes (Image Updater has not pinned one): $SUMMARY."
+    else
+      echo "::error title=Argo CD $ENV_NAME::Not deployed after $((ARGO_WAIT_SECONDS / 60)) minutes: $SUMMARY."
+    fi
+    argo_sync_diagnostics "$APP_JSON"
+    ARGO_SYNC_FAILED=true ;;
+esac
+
+[ "$ALB_ROLLOUT_FAILED" = false ] && [ "$CANARY_FAILED" = false ] && [ "$ARGO_SYNC_FAILED" = false ] || exit 1

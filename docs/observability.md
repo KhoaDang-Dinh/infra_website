@@ -46,9 +46,18 @@ it, or nothing is delivered. A rebuilt environment sends a new one. Without
 | `nodes-failed` | a node NotReady for 5 minutes | a node failure |
 | `nat-<n>-errors` | a NAT gateway fails to allocate ports or drops packets | pods in that AZ lose outbound access |
 | `canary-errors`, `canary-latency`, `canary-no-healthy-pod` (prod) | the follow-latest canary is worse than the stable pods | a bad release on the canary; **these also abort it** (docs/breaking-changes.md) |
+| `api-crash-looping` | API containers in CrashLoopBackOff for 3 minutes | a release or config that crashes on start |
+| `api-image-pull-failing` | API pods cannot pull their image for 5 minutes | a wrong or placeholder tag, no ECR access |
+| `api-config-error` | API containers cannot be created from their config for 3 minutes | a missing ConfigMap, Secret or key |
+| `api-oom-killed` | an API container killed for running out of memory | the memory limit is too low for the load |
+| `deploy-smoke-test-failed`, `deploy-frontend-publish-failed` | an Argo CD PostSync Job failed (it stays until the next sync, so the alarm clears when a sync succeeds) | the release did not ship: the site keeps the old frontend |
 
-Cost: about $0.10 per metric in each alarm, so ~$1.40 a month for prod and
-~$1.20 for dev; SNS email is free at this volume.
+The container alarms read Container Insights' per-workload container states
+(enhanced observability, the add-on's default); each description says where to
+look.
+
+Cost: about $0.10 per metric in each alarm, so ~$2.00 a month for prod and
+~$1.80 for dev; SNS email is free at this volume.
 
 ## Dashboard
 
@@ -58,6 +67,23 @@ node widgets, two rows are for failures:
 - **Alarms**: the state of every alarm above.
 - **Healthy API pods per AZ**: one line per AZ. A line at 0 is an AZ down, or
   pods that are not spread.
+
+The **Container health** section, under the release history, is where to start
+when a deployment does not show up:
+
+- **API containers in a problem state now** (CrashLoopBackOff, image pull
+  error, config error, start error, OOMKilled): all 0 when healthy; the same
+  states **over time** beside it.
+- **API pods**: ready, pending, failed, restarts.
+- **Failed syncs and why**: the release reporter's `reason=`
+  (`api_image_not_set`, `api_pods:<reason>`, `smoke_test_failed`,
+  `frontend_publish_failed`).
+- **Deployment steps**: the smoke test, the frontend publish and the release
+  reporter, newest first. A failed sync also logs one `axoview_release_pod`
+  line per API pod with its state, restarts, last exit and the kubelet's
+  message (for example "0/2 nodes are available: Insufficient memory").
+- **Important log lines**: errors, failures and warnings from Axoview and
+  Argo CD (Image Updater included), with the matched word as `level`.
 
 ## Testing it
 
