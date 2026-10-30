@@ -164,3 +164,20 @@ variable "mobile_app_scheme" {
     error_message = "mobile_app_scheme must be a lower-case URL scheme such as axoview, and not http(s), javascript, data or file."
   }
 }
+
+variable "ai_nova_enabled" {
+  description = "Axoview AI chat with Amazon Bedrock Nova (ai.tf): a guardrail, the API's Bedrock grant and its model settings. Off by default; the app keeps its mock preview until this is on."
+  type        = bool
+  default     = false
+}
+
+variable "ai_model_id" {
+  description = "Nova text model for AI chat: amazon.nova-{micro,lite,pro}-v1:0 or its cross-region inference profile. ap-southeast-1 has no in-region Nova Lite, so the default is the APAC profile."
+  type        = string
+  default     = "apac.amazon.nova-lite-v1:0"
+
+  validation {
+    condition     = can(regex("^(?:(?:us|eu|apac|ca|jp|au)\\.)?amazon\\.nova-(?:micro|lite|pro)-v1:0$", var.ai_model_id))
+    error_message = "ai_model_id must be an Amazon Nova text model (amazon.nova-lite-v1:0) or its inference profile (apac.amazon.nova-lite-v1:0); the API accepts only these."
+  }
+}

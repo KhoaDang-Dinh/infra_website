@@ -56,3 +56,9 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "ai_nova_enabled" {
+  description = "Axoview AI chat with Bedrock Nova (modules/environment/ai.tf). GitHub variable DEV_AI_NOVA_ENABLED, as TF_VAR_ai_nova_enabled. Off by default."
+  type        = bool
+  default     = false
+}

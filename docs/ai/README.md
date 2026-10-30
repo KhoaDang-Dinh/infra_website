@@ -10,7 +10,7 @@ CloudFront static S3 + /api/* ALB -> private EKS Pod Identity, authenticated ser
 | --- | --- |
 | 0 | These contracts and safety gates only; no Terraform apply |
 | 1 | None (mock UI), optional disabled config exposure from backend |
-| 2 | Bedrock model invocation IAM limited to approved model IDs/regions, budget alarms, prod disabled |
+| 2 | **Built, opt-in** (`ai_nova_enabled`, off in both environments; `modules/environment/ai.tf`): a Bedrock guardrail (content filters + prompt attack) and its pinned version, an API grant for exactly the configured Nova model (`apac.amazon.nova-lite-v1:0`: ap-southeast-1 has no in-region Nova Lite) and that guardrail, the model/guardrail IDs via SSM to the API, and DynamoDB TTL on `expiresAt` (always on). Still to add: AWS Budgets / cost alarms |
 | 3 | SSE CloudFront/ALB non-buffering/timeout tests; monitoring; durable run-state storage |
 | 4 | Permission-aware data retrieval via existing S3/DynamoDB |
 | 5 | MCP /api/mcp routing, OAuth issuer/protected resource /.well-known discovery, consent and revocation storage |
@@ -37,3 +37,10 @@ The Axoview backend accepts `AI_CHAT_ENABLED`, `AI_GUEST_ENABLED`, `AI_DIAGRAM_C
 3. Choose data retention and privacy notice for sending diagrams to models, before Phase 4.
 4. Verify each external MCP client supports the planned OAuth discovery/registration flow, before Phase 5.
 5. Review Terraform plan and costs before approving new AWS resources.
+
+## Turning on live chat (Stage 2)
+1. Merge the Axoview phase 2 API (PR #39). Until the API has a model and a guardrail it reports `ai.liveChat: false` and the assistant keeps its mock preview, so the order does not matter.
+2. Set the repository variable `DEV_AI_NOVA_ENABLED=true` and run Apply infrastructure for dev. The plan adds the guardrail, its version, the API's Bedrock policy and three SSM parameters; the argocd job logs `AI assistant in dev: on, live Nova chat (...)` and restarts the API once.
+3. Check that the account has access to Amazon Nova Lite in the APAC regions (Bedrock console, Model access) and that a signed-in message gets an answer; a 503 with `AccessDenied` in the API log means model access or the IAM grant is missing.
+4. Prod stays off (`PROD_AI_NOVA_ENABLED` unset) until the privacy/retention sign-off and cost alarms in the checklist are done.
+

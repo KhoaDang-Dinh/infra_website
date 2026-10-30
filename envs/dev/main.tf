@@ -56,6 +56,7 @@ module "environment" {
   kubernetes_version   = var.kubernetes_version
   api_canary_weight    = var.api_canary_weight
   alert_email          = var.alert_email
+  ai_nova_enabled      = var.ai_nova_enabled
   mobile_app_scheme    = "axoview-dev" # mobile app sign-in returns to axoview-dev://auth/callback
 
   nat_gateway_enabled       = true
