@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - "**/*.tf"
+      - "**/*.tftest.hcl"
       - ".github/workflows/terraform-check.yml"
   workflow_dispatch:
 
@@ -52,3 +53,20 @@ jobs:
       - name: Terraform validate
         working-directory: ${{ matrix.root }}
         run: terraform validate
+
+  # terraform test against mocked AWS (modules/environment/tests): what the
+  # module plans for a given set of variables, e.g. the AI grants in ai.tf.
+  # Run with OpenTofu, the version these tests are written and checked with.
+  module-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.10.6
+
+      - name: Module tests
+        working-directory: modules/environment
+        run: |
+          tofu init -backend=false -input=false
+          tofu test

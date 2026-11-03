@@ -10,7 +10,7 @@ CloudFront static S3 + /api/* ALB -> private EKS Pod Identity, authenticated ser
 | --- | --- |
 | 0 | These contracts and safety gates only; no Terraform apply |
 | 1 | None (mock UI), optional disabled config exposure from backend |
-| 2 | **Built, opt-in** (`ai_nova_enabled`, off in both environments; `modules/environment/ai.tf`): a Bedrock guardrail (content filters + prompt attack) and its pinned version, an API grant for exactly the configured Nova model (`apac.amazon.nova-lite-v1:0`: ap-southeast-1 has no in-region Nova Lite) and that guardrail, the model/guardrail IDs via SSM to the API, and DynamoDB TTL on `expiresAt` (always on). Still to add: AWS Budgets / cost alarms |
+| 2 | **Built, opt-in** (`ai_nova_enabled`, off in both environments; `modules/environment/ai.tf`): a Bedrock guardrail (content filters + prompt attack) and its pinned version, an API grant for exactly the configured Nova model (`apac.amazon.nova-lite-v1:0`: ap-southeast-1 has no in-region Nova Lite) and that guardrail, the model/guardrail IDs via SSM to the API, and DynamoDB TTL on `expiresAt` (always on). Cost and errors: the Bedrock budget (`cost.tf`, prod) and the AI error / blocked-request alarms (`alarms.tf`). `modules/environment/tests/ai.tftest.hcl` checks the grant stays this narrow (Terraform check, **Module tests**) |
 | 3 | SSE CloudFront/ALB non-buffering/timeout tests; monitoring; durable run-state storage |
 | 4 | Permission-aware data retrieval via existing S3/DynamoDB |
 | 5 | MCP /api/mcp routing, OAuth issuer/protected resource /.well-known discovery, consent and revocation storage |
