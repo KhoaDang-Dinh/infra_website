@@ -1,0 +1,518 @@
+name: Destroy environment
+
+# The teardown shared by Destroy dev infrastructure and Destroy prod
+# infrastructure, which call it with their target and keep their own trigger,
+# inputs and concurrency group. Not started on its own.
+#
+# Tears down one environment stack (envs/<target>) with the inputs that
+# environment's last apply used: <TF_CONFIG_S3_URI>/<target>.tfvars if you keep
+# one, else the applied/<target>.tfvars.json that Apply infrastructure saved,
+# else GitHub variables.
+#
+# Preserved on purpose:
+#   - global Route 53 zone (global/dns has prevent_destroy; deleting it would
+#     change the nameservers set at the registrar)
+#   - bootstrap: Terraform state bucket, artifact bucket, ECR images, OIDC/IAM
+#
+# Guards, in order: the environment's branch (dev: dev, prod: main), typed
+# confirmation (DESTROY DEV / DESTROY PROD), the GitHub environment's
+# protection rules, application-data check, in-cluster load balancers, and a
+# destroy plan that must contain deletes only. Nothing changes before all of
+# them pass: buckets are emptied (and, in prod, the ALB's deletion protection
+# switched off) only immediately before the destroy.
+#
+# OIDC: a reusable workflow's token carries the caller's ref, so the
+# Terraform roles' trust (repo:...:ref:refs/heads/<branch>) is unchanged.
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: dev or prod
+        required: true
+        type: string
+      confirm:
+        description: The typed confirmation, DESTROY DEV or DESTROY PROD
+        required: true
+        type: string
+      allow_data_destroy:
+        description: Also delete when the data bucket/table contain application data
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # Approval gate only: waits on the GitHub `<target>` environment's protection
+  # rules and touches no AWS. It is a separate job because a job that declares
+  # an environment gets an OIDC subject of repo:...:environment:<target>, while
+  # the Terraform role trusts only repo:...:ref:refs/heads/<branch>.
+  approve:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    steps:
+      - run: echo "Destroy approved for ${{ inputs.target }}."
+
+  destroy:
+    needs: approve
+    runs-on: self-hosted
+    timeout-minutes: ${{ inputs.target == 'prod' && 120 || 90 }}
+    env:
+      TARGET: ${{ inputs.target }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
+      # Optional S3 folder with <target>.tfvars (same file the apply used).
+      TF_CONFIG_S3_URI: ${{ vars.TF_CONFIG_S3_URI }}
+      # Dev only. WAF allowlist: ON (default) enforces DEV_ALLOWED_IPV4_CIDRS_JSON,
+      # OFF makes dev public.
+      DEV_ALLOWED_IPV4_CIDRS_JSON: ${{ inputs.target == 'dev' && vars.DEV_ALLOWED_IPV4_CIDRS_JSON || '' }}
+      ACCESS_CONTROL_MODE: ${{ inputs.target == 'dev' && vars.ACCESS_CONTROL_MODE || '' }}
+
+    steps:
+      - name: Enforce ${{ inputs.target }} destructive boundary
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+
+          case "$TARGET" in
+            dev) BRANCH=dev ;;
+            prod) BRANCH=main ;;
+            *) echo "::error::Unknown target '$TARGET' (dev or prod)."; exit 1 ;;
+          esac
+          EXPECTED="DESTROY ${TARGET^^}"
+
+          if [ "$GITHUB_REF" != "refs/heads/$BRANCH" ]; then
+            echo "::error::The $TARGET infrastructure destroy must run from infra_website/$BRANCH."
+            exit 1
+          fi
+
+          if [ "$CONFIRM" != "$EXPECTED" ]; then
+            echo "::error::Destroy requires the exact confirmation text: $EXPECTED"
+            exit 1
+          fi
+
+      - name: Validate operator configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          required="AWS_REGION"
+          # Dev without a tfvars file takes its inputs from GitHub variables;
+          # the allowlist is only needed while access control is ON.
+          if [ "$TARGET" = dev ] && [ -z "${TF_CONFIG_S3_URI:-}" ]; then
+            required="$required ROOT_DOMAIN"
+            case "${ACCESS_CONTROL_MODE:-ON}" in
+              [Oo][Ff][Ff]) ;;
+              *) required="$required DEV_ALLOWED_IPV4_CIDRS_JSON" ;;
+            esac
+          fi
+          for name in $required; do
+            test -n "${!name:-}" || {
+              echo "::error::Missing GitHub repository variable $name (or set TF_CONFIG_S3_URI and put it in $TARGET.tfvars)."
+              exit 1
+            }
+          done
+
+      - name: Ensure self-hosted runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for cmd in unzip aws jq git curl; do
+            command -v "$cmd" >/dev/null 2>&1 || missing=1
+          done
+
+          if [ "$missing" -ne 0 ]; then
+            if command -v dnf >/dev/null 2>&1; then
+              sudo dnf install -y unzip awscli jq git curl
+            elif command -v yum >/dev/null 2>&1; then
+              sudo yum install -y unzip awscli jq git curl
+            elif command -v apt-get >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y unzip awscli jq git curl
+            else
+              echo "::error::Self-hosted runner is missing required tools and no supported package manager was found."
+              exit 1
+            fi
+          fi
+
+          for cmd in unzip aws jq git curl; do
+            command -v "$cmd" >/dev/null 2>&1 || {
+              echo "::error::Required self-hosted runner command is still missing after installation: $cmd"
+              exit 1
+            }
+          done
+
+          aws --version
+          jq --version
+          git --version
+
+      - uses: actions/checkout@v4
+
+      - name: Ensure official AWS CLI v2
+        shell: bash
+        run: bash .github/scripts/ensure-awscli-v2.sh
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Discover bootstrap contract from SSM
+        id: bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PREFIX="/axoview/bootstrap"
+          PARAMETERS="$(aws ssm get-parameters-by-path \
+            --region "$AWS_REGION" \
+            --path "$PREFIX/" \
+            --recursive \
+            --output json)"
+
+          value_for() {
+            jq -r --arg name "$PREFIX/$1" \
+              '.Parameters[] | select(.Name == $name) | .Value' \
+              <<<"$PARAMETERS" | head -n1
+          }
+
+          CONTRACT_REGION="$(value_for aws_region)"
+          STATE_BUCKET="$(value_for terraform_state_bucket)"
+          ARTIFACT_BUCKET="$(value_for artifact_bucket)"
+          ECR_REPOSITORY="$(value_for ecr_repository)"
+          TF_ROLE="$(value_for "terraform_${TARGET}_role_arn")"
+          DEPLOY_ROLE="$(value_for "deployer_${TARGET}_role_arn")"
+
+          for pair in \
+            "aws_region:$CONTRACT_REGION" \
+            "terraform_state_bucket:$STATE_BUCKET" \
+            "artifact_bucket:$ARTIFACT_BUCKET" \
+            "ecr_repository:$ECR_REPOSITORY" \
+            "terraform_${TARGET}_role_arn:$TF_ROLE" \
+            "deployer_${TARGET}_role_arn:$DEPLOY_ROLE"
+          do
+            value="${pair#*:}"
+            if [ -z "$value" ] || [ "$value" = "null" ]; then
+              echo "::error::Missing bootstrap SSM parameter $PREFIX/${pair%%:*}."
+              exit 1
+            fi
+          done
+
+          if [ "$CONTRACT_REGION" != "$AWS_REGION" ]; then
+            echo "::error::Bootstrap region '$CONTRACT_REGION' does not match AWS_REGION '$AWS_REGION'."
+            exit 1
+          fi
+
+          {
+            echo "TF_STATE_BUCKET=$STATE_BUCKET"
+            echo "TF_VAR_aws_region=$AWS_REGION"
+            echo "TF_VAR_artifact_bucket_name=$ARTIFACT_BUCKET"
+            echo "TF_VAR_ecr_repository_name=$ECR_REPOSITORY"
+            echo "TF_VAR_deployment_role_arn=$DEPLOY_ROLE"
+            if [ -n "${ROOT_DOMAIN:-}" ]; then echo "TF_VAR_root_domain=$ROOT_DOMAIN"; fi
+            if [ -n "${DEV_ALLOWED_IPV4_CIDRS_JSON:-}" ]; then echo "TF_VAR_dev_allowed_ipv4_cidrs=$DEV_ALLOWED_IPV4_CIDRS_JSON"; fi
+            if [ -n "${ACCESS_CONTROL_MODE:-}" ]; then echo "TF_VAR_access_control_mode=$ACCESS_CONTROL_MODE"; fi
+          } >> "$GITHUB_ENV"
+
+          echo "role=$TF_ROLE" >> "$GITHUB_OUTPUT"
+
+      - name: Show OIDC claims and role trust
+        uses: ./.github/actions/oidc-diagnostics
+        with:
+          role-arn: ${{ steps.bootstrap.outputs.role }}
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ steps.bootstrap.outputs.role }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load Terraform config from S3
+        id: config
+        uses: ./.github/actions/terraform-config
+        with:
+          config-uri: ${{ env.TF_CONFIG_S3_URI }}
+          target: ${{ inputs.target }}
+          use-applied: "true"
+
+      - name: Terraform init
+        working-directory: envs/${{ inputs.target }}
+        run: |
+          terraform init \
+            -input=false \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=envs/$TARGET/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="use_lockfile=true"
+
+      - name: Resolve disposable and persistent resource names
+        id: resources
+        working-directory: envs/${{ inputs.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "$(terraform state list)" ]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+            echo "The $TARGET Terraform state is already empty."
+            exit 0
+          fi
+
+          # Read names from the state, not from outputs: after a failed apply
+          # the outputs can be empty, and a resource that was never created has
+          # no name at all. Empty names are skipped by the steps below.
+          STATE_JSON="$(terraform show -json)"
+          name_of() {
+            jq -r --arg a "$1" --arg k "$2" \
+              '[.. | objects | select(.address? == $a) | .values[$k]] | first // empty' <<<"$STATE_JSON"
+          }
+          {
+            echo "empty=false"
+            echo "frontend_bucket=$(name_of module.environment.aws_s3_bucket.frontend bucket)"
+            echo "data_bucket=$(name_of module.environment.aws_s3_bucket.data bucket)"
+            echo "dynamodb_table=$(name_of module.environment.aws_dynamodb_table.app name)"
+            echo "eks_cluster=$(name_of module.environment.aws_eks_cluster.this name)"
+            echo "vpc_id=$(name_of module.environment.aws_vpc.this id)"
+            echo "alb_arn=$(name_of module.environment.aws_lb.api arn)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Guard application data
+        if: ${{ steps.resources.outputs.empty != 'true' && !inputs.allow_data_destroy }}
+        shell: bash
+        env:
+          DATA_BUCKET: ${{ steps.resources.outputs.data_bucket }}
+          DYNAMODB_TABLE: ${{ steps.resources.outputs.dynamodb_table }}
+        run: |
+          set -euo pipefail
+
+          # 0 = exists, 1 = gone; any other error stops the run instead of
+          # being mistaken for "gone".
+          exists_or_fail() {
+            local err
+            if [ "$1" = bucket ]; then
+              err="$(aws s3api head-bucket --bucket "$2" 2>&1 >/dev/null)" && return 0
+              grep -qE '\(404\)|Not Found|NoSuchBucket' <<<"$err" && return 1
+            else
+              err="$(aws dynamodb describe-table --table-name "$2" 2>&1 >/dev/null)" && return 0
+              grep -q 'ResourceNotFoundException' <<<"$err" && return 1
+            fi
+            echo "::error::Cannot check $1 $2: $err"
+            exit 1
+          }
+
+          S3_ITEMS=0
+          if [ -n "$DATA_BUCKET" ] && exists_or_fail bucket "$DATA_BUCKET"; then
+            S3_ITEMS="$(aws s3api list-object-versions --bucket "$DATA_BUCKET" --max-items 1 --output json \
+              | jq '([.Versions[]?, .DeleteMarkers[]?] | length)')"
+          fi
+
+          DDB_ITEMS=0
+          if [ -n "$DYNAMODB_TABLE" ] && exists_or_fail table "$DYNAMODB_TABLE"; then
+            DDB_ITEMS="$(aws dynamodb scan --table-name "$DYNAMODB_TABLE" --select COUNT --limit 1 --query Count --output text)"
+          fi
+
+          if [ "$S3_ITEMS" -gt 0 ] || [ "$DDB_ITEMS" -gt 0 ]; then
+            echo "::error::The $TARGET application data exists (S3 entries: $S3_ITEMS, DynamoDB items: $DDB_ITEMS)."
+            echo "::error::Back it up, then re-run with allow_data_destroy=true if deletion is intentional."
+            exit 1
+          fi
+
+      # Argo CD and anything else inside the cluster are not in Terraform
+      # state. If something there created a load balancer, the VPC delete at
+      # the end of the destroy would fail; stop before deleting anything.
+      - name: Check for AWS resources created from inside the cluster
+        if: ${{ steps.resources.outputs.empty != 'true' }}
+        shell: bash
+        run: |
+          bash .github/scripts/check-cluster-leftovers.sh \
+            "${{ steps.resources.outputs.eks_cluster }}" "${{ steps.resources.outputs.vpc_id }}"
+
+      - name: Terraform destroy plan
+        id: plan
+        if: ${{ steps.resources.outputs.empty != 'true' }}
+        working-directory: envs/${{ inputs.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Terraform (this OIDC role) destroys everything except the IAM roles;
+          # the EC2 runner role deletes those in "Delete IAM roles" below. The
+          # roles depend on no other resource here, so targeting every other
+          # resource never pulls them into this plan.
+          mapfile -t TARGETS < <(terraform show -json | jq -r '
+            [.. | objects
+             | select(.mode? == "managed" and .address? != null and .type? != null and .type != "aws_iam_role")
+             | .address | sub("\\[[^\\]]*\\]$"; "")] | unique[] | "-target=" + .')
+          if [ "${#TARGETS[@]}" -eq 0 ]; then
+            echo "Only IAM roles are left in the state; nothing for Terraform to destroy."
+            echo "infra=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "infra=true" >> "$GITHUB_OUTPUT"
+
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan "${TARGETS[@]}"
+          terraform show -json destroy.tfplan > destroy-plan.json
+
+          ROLE_DELETES="$(jq '[.resource_changes[]? | select(.type == "aws_iam_role"
+            and (.change.actions | index("delete")) != null)] | length' destroy-plan.json)"
+          if [ "$ROLE_DELETES" -ne 0 ]; then
+            echo "::error::The Terraform destroy plan includes IAM roles; they are deleted by the runner role instead."
+            exit 1
+          fi
+
+          CREATES_OR_UPDATES="$(jq '[
+            .resource_changes[]? |
+            select(
+              (.change.actions | index("create")) != null or
+              (.change.actions | index("update")) != null
+            )
+          ] | length' destroy-plan.json)"
+
+          DELETE_COUNT="$(jq '[
+            .resource_changes[]? |
+            select((.change.actions | index("delete")) != null)
+          ] | length' destroy-plan.json)"
+
+          if [ "$CREATES_OR_UPDATES" -ne 0 ]; then
+            echo "::error::Destroy plan unexpectedly contains create/update actions."
+            exit 1
+          fi
+
+          echo "Terraform plans to delete $DELETE_COUNT managed $TARGET resources."
+
+          # shellcheck disable=SC2016  # backticks are literal Markdown
+          {
+            echo "## Destroy plan: $TARGET"
+            echo
+            printf -- '- Config source: `%s`\n' "${{ steps.config.outputs.source }}"
+            printf -- '- State: `s3://%s/envs/%s/terraform.tfstate`\n' "$TF_STATE_BUCKET" "$TARGET"
+            printf -- '- Managed resources scheduled for deletion: `%s`\n' "$DELETE_COUNT"
+            printf -- '- Application data deletion allowed: `%s`\n' "${{ inputs.allow_data_destroy }}"
+            echo "- Global Route 53 zone: preserved"
+            echo "- Bootstrap state/artifact buckets, ECR, OIDC/IAM: preserved"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Everything below deletes. Nothing above has changed any resource.
+
+      - name: Purge versioned S3 buckets Terraform will delete
+        if: ${{ steps.resources.outputs.empty != 'true' }}
+        shell: bash
+        env:
+          FRONTEND_BUCKET: ${{ steps.resources.outputs.frontend_bucket }}
+          DATA_BUCKET: ${{ steps.resources.outputs.data_bucket }}
+          ALLOW_DATA_DESTROY: ${{ inputs.allow_data_destroy }}
+        run: |
+          set -euo pipefail
+
+          purge_versioned_bucket() {
+            local bucket="$1" versions payload count
+
+            if [ -z "$bucket" ]; then
+              echo "Skipping a bucket that was never created."
+              return 0
+            fi
+            local err
+            if ! err="$(aws s3api head-bucket --bucket "$bucket" 2>&1 >/dev/null)"; then
+              if grep -qE '\(404\)|Not Found|NoSuchBucket' <<<"$err"; then
+                echo "Skipping bucket $bucket: already deleted."
+                return 0
+              fi
+              echo "::error::Cannot check bucket $bucket: $err"
+              return 1
+            fi
+            while true; do
+              versions="$(aws s3api list-object-versions \
+                --bucket "$bucket" \
+                --max-items 1000 \
+                --output json)"
+
+              payload="$(jq -c '{
+                Objects: ([.Versions[]?, .DeleteMarkers[]?] | map({Key, VersionId})),
+                Quiet: true
+              }' <<<"$versions")"
+
+              count="$(jq '.Objects | length' <<<"$payload")"
+              [ "$count" -eq 0 ] && break
+
+              aws s3api delete-objects --bucket "$bucket" --delete "$payload" >/dev/null
+            done
+          }
+
+          echo "Purging the $TARGET frontend bucket: $FRONTEND_BUCKET"
+          purge_versioned_bucket "$FRONTEND_BUCKET"
+
+          if [ "$ALLOW_DATA_DESTROY" = "true" ]; then
+            echo "Purging the $TARGET application data bucket: $DATA_BUCKET"
+            purge_versioned_bucket "$DATA_BUCKET"
+          fi
+
+      # Only prod's ALB has deletion protection.
+      - name: Disable prod ALB deletion protection
+        if: ${{ inputs.target == 'prod' && steps.resources.outputs.empty != 'true' && steps.resources.outputs.alb_arn != '' }}
+        shell: bash
+        env:
+          ALB_ARN: ${{ steps.resources.outputs.alb_arn }}
+        run: |
+          set -euo pipefail
+
+          aws elbv2 modify-load-balancer-attributes \
+            --load-balancer-arn "$ALB_ARN" \
+            --attributes Key=deletion_protection.enabled,Value=false >/dev/null
+          echo "Deletion protection disabled on $ALB_ARN"
+
+      - name: Terraform destroy
+        if: ${{ steps.resources.outputs.empty != 'true' && steps.plan.outputs.infra == 'true' }}
+        working-directory: envs/${{ inputs.target }}
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan
+
+      # Runs with the EC2 instance profile (the script drops the OIDC session
+      # for its AWS calls). Only roles named axoview-<target>-* in this state.
+      - name: Delete IAM roles with the runner role
+        if: ${{ steps.resources.outputs.empty != 'true' }}
+        working-directory: envs/${{ inputs.target }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/delete-env-roles.sh" "$TARGET"
+
+      - name: Verify ${{ inputs.target }} state is empty
+        working-directory: envs/${{ inputs.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REMAINING="$(terraform state list)"
+          if [ -n "$REMAINING" ]; then
+            echo "::error::Terraform destroy finished but the $TARGET state still contains resources:"
+            echo "$REMAINING"
+            exit 1
+          fi
+
+      - name: Verify rebuild foundation remains
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws s3api head-bucket --bucket "$TF_STATE_BUCKET"
+          aws s3api head-bucket --bucket "$TF_VAR_artifact_bucket_name"
+          aws ecr describe-repositories \
+            --repository-names "$TF_VAR_ecr_repository_name" >/dev/null
+
+          if [ "$TARGET" = prod ]; then
+            NEXT="Recreate with **Apply infrastructure** (target prod, from main), then redeploy a release."
+          else
+            NEXT="Recreate with **Apply infrastructure** (target dev, from dev); it deploys the newest release in ECR."
+          fi
+          {
+            echo
+            echo "## Rebuild foundation preserved"
+            echo
+            echo "- Terraform state bucket, artifact bucket, ECR images, OIDC/IAM: preserved"
+            echo "- Global DNS hosted zone: preserved"
+            echo
+            echo "$NEXT"
+          } >> "$GITHUB_STEP_SUMMARY"
