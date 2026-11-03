@@ -255,6 +255,13 @@ The prod workflow switches off the ALB's deletion protection only after the
 confirmation, data check and a deletes-only destroy plan have all passed. If the
 destroy then fails partway, re-run it; the protection stays off until the next apply.
 
+Both are thin callers of one reusable workflow, `destroy-environment.yml`, which holds
+every step and guard and takes the target (`dev` or `prod`). Change the teardown there;
+the callers keep only the trigger, the confirmation input and the concurrency group
+(`terraform-<env>`, shared with Apply infrastructure). In both environments nothing is
+deleted, buckets emptied included, until the data check, the in-cluster load balancer
+check and the deletes-only plan have passed.
+
 ### Destroying everything
 
 1. **Destroy dev infrastructure** from `dev`, then **Destroy prod infrastructure** from `main`.
