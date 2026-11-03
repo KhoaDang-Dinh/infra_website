@@ -1,0 +1,7 @@
+ENV_NAME=dev
+PINNED=true
+EXIT=1
+# Synced but Degraded with no operation running: fails after 18 checks (3
+# minutes), not at the 15-minute timeout.
+expect ::error title=Argo CD dev::The sync failed: sync=Synced health=Degraded operation=Succeeded
+reject after 15 minutes

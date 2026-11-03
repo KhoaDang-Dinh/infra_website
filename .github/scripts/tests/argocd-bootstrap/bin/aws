@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stub aws for run.sh: two releases in ECR, every image present; logs every call.
+echo "aws $*" >> "$T/calls.log"
+case "$*" in
+  *describe-images*--image-ids*) exit 0 ;;
+  *describe-images*) echo '{"imageDetails":[{"imagePushedAt":"2026-10-21T10:00:00+07:00","imageTags":["master-1111111111111111111111111111111111111111"]},{"imagePushedAt":"2026-10-29T14:35:00+07:00","imageTags":["dev-cbe4b53cbe4b53cbe4b53cbe4b53cbe4b53cbe4b"]}]}' ;;
+esac

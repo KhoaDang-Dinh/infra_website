@@ -1,0 +1,7 @@
+ENV_NAME=prod
+PINNED=true
+EXIT=0
+expect Argo CD Application axoview follows oci://x/axoview-deploy:prod (overlays/prod).
+expect ::notice title=Argo CD prod::Deployed: sync=Synced health=Healthy operation=Succeeded images=axoview-backend:master-abc,axoview-frontend:master-abc
+reject describe-images
+reject Image Updater

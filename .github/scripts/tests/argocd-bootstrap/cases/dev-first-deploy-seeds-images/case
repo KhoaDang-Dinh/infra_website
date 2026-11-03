@@ -1,0 +1,9 @@
+ENV_NAME=dev
+PINNED=true
+EXIT=0
+# A rebuilt dev cluster starts on the newest dev-/master- release in ECR, never the
+# placeholder images: the Application is created once with both images pinned.
+expect Dev starts on the newest release in ECR: api dev-cbe4b53
+expect kubectl create -f -
+expect ::notice title=Argo CD dev::Deployed:
+reject kubectl apply -f

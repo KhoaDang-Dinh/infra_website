@@ -1,0 +1,13 @@
+ENV_NAME=prod
+PINNED=true
+EXIT=1
+# A failed sync fails the job and its warnings name the failing hook, the
+# unhealthy resource, the pods' state and the failed Job's last log lines.
+expect ::error title=Argo CD prod::The sync failed: sync=OutOfSync health=Degraded operation=Failed
+expect ::warning title=Argo CD operation message::one or more synchronization tasks completed unsuccessfully
+expect Job/axoview-api-smoke-test PostSync Failed Job has reached the specified backoff limit
+expect ::warning title=Unhealthy resources::Deployment/axoview-api Degraded
+expect ImagePullBackOff
+expect ::warning title=Failed job axoview-api-smoke-test (last log lines)::/healthz did not report ok: true
+reject Image Updater errors
+reject starting a new sync

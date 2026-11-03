@@ -1,0 +1,8 @@
+ENV_NAME=prod
+PINNED=false
+EXIT=0
+# Prod never deploys placeholders: no Application until overlays/prod is pinned.
+expect is not pinned to a master release yet
+reject kubectl apply -f
+reject kubectl create -f -
+reject Argo CD prod

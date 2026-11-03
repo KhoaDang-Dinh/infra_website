@@ -1,0 +1,1 @@
+{"spec":{"source":{"kustomize":{"images":["a","b"]}}},"status":{"sync":{"status":"OutOfSync"},"health":{"status":"Degraded"},"operationState":{"phase":"Failed","finishedAt":"2026-10-29T04:25:00Z","message":"old failure"}}}
