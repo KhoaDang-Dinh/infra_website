@@ -57,7 +57,7 @@ bundle's version back. The HPA's replica count is the exception (ignored on purp
 | Deploy bundles | ECR `axoview-deploy` (`dev`, `prod` move; `<env>-<sha>` kept) | what Argo CD pulls |
 | `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild |
 | Sign-in and cloud workspaces (`AUTH_MODE=cognito`, S3/DynamoDB storage, realtime sync) | `axoview-runtime-config`, switched by `ACCOUNTS` in `argocd-bootstrap.sh`: on in both environments unless the repository variable `PROD_ACCOUNTS` / `DEV_ACCOUNTS` is `off` | builds before `master-6987277` reject `AUTH_MODE=cognito`: set `PROD_ACCOUNTS=off` before rolling prod back to one |
-| AI assistant (Axoview chat widget) | `axoview-runtime-config`, switched by `AI_ASSISTANT` in `argocd-bootstrap.sh`: `on` (signed-in users) for dev, `off` for prod, unless the repository variable `DEV_AI_ASSISTANT` / `PROD_AI_ASSISTANT` says `on`, `off` or (dev only) `guests` | every `AI_*` flag is written explicitly; only `AI_CHAT_ENABLED` (and `AI_GUEST_ENABLED` for `guests`) can be true, the rest stay `false` until their stage ships ([docs/ai/README.md](ai/README.md)). The API restarts once when it changes |
+| AI assistant (Axoview chat widget) | `axoview-runtime-config`, switched by `AI_ASSISTANT` in `argocd-bootstrap.sh`: `on` (signed-in users) for dev, `off` for prod, unless the repository variable `DEV_AI_ASSISTANT` / `PROD_AI_ASSISTANT` says `on`, `off` or (dev only) `guests` | every `AI_*` flag is written explicitly; only `AI_CHAT_ENABLED` (and `AI_GUEST_ENABLED` for `guests`) can be true, the rest stay `false` until their stage ships ([docs/ai/README.md](ai/README.md)). Live model answers also need `AI_BEDROCK_MODEL_ID`, `AI_GUARDRAIL_ID` and `AI_GUARDRAIL_VERSION`, which exist only when Terraform's `ai_nova_enabled` is on (repository variable `DEV_AI_NOVA_ENABLED` / `PROD_AI_NOVA_ENABLED`); without them the assistant is a mock preview. The API restarts once when it changes |
 | Prod autoscaling and pod size | `deploy/k8s/overlays/prod/patch-hpa.yaml`, `patch-api-resources.yaml` (kept by `write-overlay.sh` on every promotion): 2-6 pods, up when CPU or memory averages 90% of the request, down after 5 minutes below 65% | dev keeps the base HPA (2-6, CPU 60%) |
 | Release tracking (rollout, rollback, restart, failed sync, running version) | `deploy/k8s/base/release-report.yaml` + `.py`: PostSync and SyncFail hooks plus a 6-hourly heartbeat log one `axoview_release` line each; a failed sync adds `reason=` (`api_image_not_set`, `api_pods:<reason>`, `smoke_test_failed`, `frontend_publish_failed`). The `<cluster>-observability` CloudWatch dashboard shows "Running now", the history, releases per day and "Failed syncs and why" | read-only RBAC, logs only, no AWS access |
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
@@ -118,15 +118,11 @@ metrics, and recent Axoview/Argo CD container logs. Open CloudWatch → Dashboar
 in the AWS account and Region used by that environment's infrastructure
 deployment. Each cluster has its own dashboard.
 
-CloudWatch Logs keeps data indefinitely unless a retention period is set. To cap
-application logs at 7 days, run this once for each cluster after its log group
-exists:
-
-```bash
-aws logs put-retention-policy \
-  --log-group-name "/aws/containerinsights/<cluster-name>/application" \
-  --retention-in-days 7
-```
+Terraform owns the four Container Insights log groups (`modules/environment/logging.tf`):
+`application` keeps 30 days (`application_log_retention_days`), `dataplane`, `host` and
+`performance` keep 7 (`platform_log_retention_days`; the metrics derived from them are kept by
+CloudWatch Metrics regardless). Groups created earlier by the add-on are adopted on the next apply
+(`pre-apply-migrations.sh`), and they are kept when an environment is destroyed.
 
 Argo CD application sync and health remain available directly from Argo CD:
 

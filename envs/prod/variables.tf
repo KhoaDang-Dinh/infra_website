@@ -39,3 +39,15 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "ai_nova_enabled" {
+  description = "Axoview AI chat with Bedrock Nova (modules/environment/ai.tf). GitHub variable PROD_AI_NOVA_ENABLED, as TF_VAR_ai_nova_enabled. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "cost_anomaly_monitor_arn" {
+  description = "Existing Cost Anomaly Detection services monitor to reuse (GitHub variable COST_ANOMALY_MONITOR_ARN). Empty: Terraform creates one; an account allows only one."
+  type        = string
+  default     = ""
+}

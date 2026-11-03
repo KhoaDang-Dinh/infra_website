@@ -20,6 +20,10 @@ locals {
     }, local.mobile_enabled ? {
     cognito_mobile_client_id    = aws_cognito_user_pool_client.mobile[0].id
     cognito_mobile_redirect_uri = local.mobile_redirect_uri
+    } : {}, local.ai_enabled ? {
+    ai_bedrock_model_id  = var.ai_model_id
+    ai_guardrail_id      = aws_bedrock_guardrail.ai[0].guardrail_id
+    ai_guardrail_version = aws_bedrock_guardrail_version.ai[0].version
   } : {})
 }
 

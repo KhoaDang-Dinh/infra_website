@@ -133,7 +133,26 @@ AI_SETTINGS=(
   --from-literal=AI_RAG_ENABLED=false
   --from-literal=AI_AGENT_WRITE_ENABLED=false
 )
-echo "AI assistant in $ENV_NAME: $AI_ASSISTANT"
+# Live answers from Bedrock Nova (Axoview phase 2) need the model and the
+# guardrail, which exist only when Terraform's ai_nova_enabled is on
+# (modules/environment/ai.tf, loaded from SSM). Without them the API reports
+# liveChat false and the assistant keeps its mock preview.
+AI_MODE=preview
+if [ "$AI_CHAT" = true ] && [ -n "${AI_BEDROCK_MODEL_ID:-}" ] && [ -n "${AI_GUARDRAIL_ID:-}" ] && [ -n "${AI_GUARDRAIL_VERSION:-}" ]; then
+  AI_SETTINGS+=(
+    --from-literal=AI_BEDROCK_MODEL_ID="$AI_BEDROCK_MODEL_ID"
+    --from-literal=AI_GUARDRAIL_ID="$AI_GUARDRAIL_ID"
+    --from-literal=AI_GUARDRAIL_VERSION="$AI_GUARDRAIL_VERSION"
+  )
+  AI_MODE="live Nova chat ($AI_BEDROCK_MODEL_ID, guardrail $AI_GUARDRAIL_ID v$AI_GUARDRAIL_VERSION)"
+elif [ "$AI_CHAT" = true ]; then
+  AI_MODE="mock preview (ai_nova_enabled is off for $ENV_NAME)"
+fi
+if [ "$AI_ASSISTANT" = off ]; then
+  echo "AI assistant in $ENV_NAME: off"
+else
+  echo "AI assistant in $ENV_NAME: $AI_ASSISTANT, $AI_MODE"
+fi
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"

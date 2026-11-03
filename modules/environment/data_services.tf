@@ -88,6 +88,15 @@ resource "aws_dynamodb_table" "app" {
   server_side_encryption {
     enabled = true
   }
+
+  # Items with an expiresAt (epoch seconds) are deleted after that time: AI
+  # chat history (30 days) and its daily quota rows. Items without it, such as
+  # diagrams and folders, are never touched. Deletion is eventual (usually
+  # within days), so readers must not rely on it for correctness.
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
 }
 
 resource "aws_iam_role" "app" {

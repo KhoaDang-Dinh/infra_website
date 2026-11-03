@@ -76,6 +76,12 @@ jobs:
       TF_VAR_api_canary_weight: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
       # Optional: where the CloudWatch alarms email (modules/environment/alarms.tf).
       TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      # Optional (prod): reuse the account's existing cost anomaly monitor
+      # (modules/environment/cost.tf); empty creates one.
+      TF_VAR_cost_anomaly_monitor_arn: ${{ vars.COST_ANOMALY_MONITOR_ARN }}
+      # Optional: Axoview AI chat with Bedrock Nova (modules/environment/ai.tf), per
+      # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is true.
+      TF_VAR_ai_nova_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_NOVA_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_NOVA_ENABLED) || 'false' }}
       # Optional (free key from infracost.io): prices the plan. Without it the
       # cost step is skipped.
       INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
@@ -423,10 +429,12 @@ jobs:
           GIT_BRANCH: ${{ github.ref_name }}
           # Optional on/off override for Cognito sign-in and cloud workspaces;
           # unset = on for dev, off for prod (argocd-bootstrap.sh).
-          ACCOUNTS: ${{ inputs.target == 'prod' && vars.PROD_ACCOUNTS || vars.DEV_ACCOUNTS }}
+          # (target == prod && PROD_X) || (target != prod && DEV_X): an unset PROD_X
+          # stays unset instead of falling through to the dev value.
+          ACCOUNTS: ${{ (inputs.target == 'prod' && vars.PROD_ACCOUNTS) || (inputs.target != 'prod' && vars.DEV_ACCOUNTS) || '' }}
           # Optional on/guests/off for the AI assistant; unset = on for dev,
           # off for prod (argocd-bootstrap.sh).
-          AI_ASSISTANT: ${{ inputs.target == 'prod' && vars.PROD_AI_ASSISTANT || vars.DEV_AI_ASSISTANT }}
+          AI_ASSISTANT: ${{ (inputs.target == 'prod' && vars.PROD_AI_ASSISTANT) || (inputs.target != 'prod' && vars.DEV_AI_ASSISTANT) || '' }}
           # API canary (section 2c of the script); the apply job checked them.
           API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
           API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}

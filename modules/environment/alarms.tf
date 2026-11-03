@@ -317,3 +317,41 @@ resource "aws_cloudwatch_metric_alarm" "deploy_hooks" {
   alarm_actions       = local.alarm_actions
   ok_actions          = local.alarm_actions
 }
+
+# --- AI chat (ai_nova_enabled; metrics from logging.tf) ---------------------------
+resource "aws_cloudwatch_metric_alarm" "ai_errors" {
+  count = local.ai_enabled ? 1 : 0
+
+  alarm_name        = "${local.name}-ai-errors"
+  alarm_description = "AI chat requests are failing (Bedrock, the guardrail or storage): 5 or more errors in each of 2 of the last 3 five-minute periods. Users get 'AI service temporarily unavailable'. Look for '[ai] request failed' and AccessDenied/Throttling in the API logs. ${local.where_to_look}"
+  namespace         = local.ai_metric_namespace
+  metric_name       = "errors"
+  statistic         = "Sum"
+  period            = 300
+
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 5
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
+resource "aws_cloudwatch_metric_alarm" "ai_blocked_spike" {
+  count = local.ai_enabled ? 1 : 0
+
+  alarm_name        = "${local.name}-ai-blocked-spike"
+  alarm_description = "20 or more AI requests blocked by the guardrail or the injection tripwire in 15 minutes: a prompt-injection or abuse attempt, or a guardrail change that is too strict. Telemetry has no content; check quotas and the guardrail version. ${local.where_to_look}"
+  namespace         = local.ai_metric_namespace
+  metric_name       = "blocked"
+  statistic         = "Sum"
+  period            = 900
+
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 20
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
