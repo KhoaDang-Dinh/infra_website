@@ -108,15 +108,11 @@ metrics, and recent Axoview/Argo CD container logs. Open CloudWatch → Dashboar
 in the AWS account and Region used by that environment's infrastructure
 deployment. Each cluster has its own dashboard.
 
-CloudWatch Logs keeps data indefinitely unless a retention period is set. To cap
-application logs at 7 days, run this once for each cluster after its log group
-exists:
-
-```bash
-aws logs put-retention-policy \
-  --log-group-name "/aws/containerinsights/<cluster-name>/application" \
-  --retention-in-days 7
-```
+Terraform owns the four Container Insights log groups (`modules/environment/logging.tf`):
+`application` keeps 30 days (`application_log_retention_days`), `dataplane`, `host` and
+`performance` keep 7 (`platform_log_retention_days`; the metrics derived from them are kept by
+CloudWatch Metrics regardless). Groups created earlier by the add-on are adopted on the next apply
+(`pre-apply-migrations.sh`), and they are kept when an environment is destroyed.
 
 Argo CD application sync and health remain available directly from Argo CD:
 

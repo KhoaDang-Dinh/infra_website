@@ -19,6 +19,10 @@
 #   so the plan finds the listener as configured and only deletes the old,
 #   now unused group.
 #
+#   Container Insights log groups (logging.tf): created by the CloudWatch
+#   add-on before Terraform managed them, and kept when a cluster is destroyed.
+#   Imported when they exist so Terraform can set their retention.
+#
 #   Resources an interrupted apply left outside state: the first applies of
 #   the pod target group change created some of its resources (the ALB to pods
 #   rule, the controller's IAM role and policy and Pod Identity association,
@@ -78,6 +82,13 @@ if grep -qxF 'module.environment.aws_eks_cluster.this' <<<"$STATE"; then
   adopt 'module.environment.aws_ssm_parameter.deployment["vpc_id"]' "/axoview/$ENV_NAME/deployment/vpc_id"
   STATE="$(terraform state list 2>/dev/null || true)"
 fi
+
+# Container Insights log groups (logging.tf): the add-on used to create them
+# outside Terraform, and they outlive a destroyed cluster, so adopt the ones
+# that exist; the apply creates the rest (with retention) before the add-on.
+for group in application dataplane host performance; do
+  adopt "module.environment.aws_cloudwatch_log_group.container_insights[\"$group\"]" "/aws/containerinsights/$NAME/$group"
+done
 
 if ! grep -qxF "$OLD_TG" <<<"$STATE"; then
   echo "No pending listener migration."

@@ -41,14 +41,17 @@ module "environment" {
   node_desired_size   = 2
   node_max_size       = 6
 
-  artifact_bucket_name = var.artifact_bucket_name
-  ecr_repository_name  = var.ecr_repository_name
-  release_sha          = var.release_sha
-  kubernetes_version   = var.kubernetes_version
-  api_canary_weight    = var.api_canary_weight
-  alert_email          = var.alert_email
-  ai_nova_enabled      = var.ai_nova_enabled
-  mobile_app_scheme    = "axoview" # mobile app sign-in returns to axoview://auth/callback
+  artifact_bucket_name     = var.artifact_bucket_name
+  ecr_repository_name      = var.ecr_repository_name
+  release_sha              = var.release_sha
+  kubernetes_version       = var.kubernetes_version
+  api_canary_weight        = var.api_canary_weight
+  alert_email              = var.alert_email
+  ai_nova_enabled          = var.ai_nova_enabled
+  synthetic_checks_enabled = true
+  cost_controls_enabled    = true # account-wide budgets and anomaly detection (dev shares the account)
+  cost_anomaly_monitor_arn = var.cost_anomaly_monitor_arn
+  mobile_app_scheme        = "axoview" # mobile app sign-in returns to axoview://auth/callback
 
   nat_gateway_enabled   = true
   nat_gateway_per_az    = true # survives an AZ failure (docs/observability.md)

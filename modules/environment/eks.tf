@@ -177,6 +177,9 @@ resource "aws_eks_addon" "cloudwatch_observability" {
     aws_eks_addon.pod_identity,
     aws_iam_role_policy_attachment.cloudwatch_agent,
     aws_iam_role_policy_attachment.xray_write,
+    # Terraform's log groups (logging.tf, with retention) exist before the
+    # agents start, so the add-on never creates them without retention.
+    aws_cloudwatch_log_group.container_insights,
   ]
 }
 
@@ -209,7 +212,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
     # Log widgets search only the dashboard's time range; the release reporter
     # logs at least every 6 hours (heartbeat), so 7 days always has data.
     start = "-P7D"
-    widgets = [
+    widgets = concat([
       {
         type = "text", x = 0, y = 0, width = 24, height = 2
         properties = {
@@ -432,6 +435,8 @@ resource "aws_cloudwatch_dashboard" "observability" {
             aws_cloudwatch_metric_alarm.canary_errors[*].arn,
             aws_cloudwatch_metric_alarm.canary_latency[*].arn,
             aws_cloudwatch_metric_alarm.canary_unhealthy[*].arn,
+            aws_cloudwatch_metric_alarm.ai_errors[*].arn,
+            aws_cloudwatch_metric_alarm.ai_blocked_spike[*].arn,
             [for alarm in aws_cloudwatch_metric_alarm.api_containers : alarm.arn],
             [for alarm in aws_cloudwatch_metric_alarm.deploy_hooks : alarm.arn],
           )
@@ -456,6 +461,6 @@ resource "aws_cloudwatch_dashboard" "observability" {
           query  = "SOURCE '/aws/containerinsights/${aws_eks_cluster.this.name}/application' | filter kubernetes.namespace_name in [\"axoview\", \"argocd\"] | fields @timestamp, kubernetes.namespace_name, kubernetes.pod_name, kubernetes.container_name, log | sort @timestamp desc | limit 100"
         }
       }
-    ]
+    ], local.operations_widgets)
   })
 }
