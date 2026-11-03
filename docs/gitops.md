@@ -88,6 +88,16 @@ example `ImagePullBackOff`), the last log lines of failed Jobs (smoke test,
 frontend publish), recent warning events and, in dev, Image Updater errors. A sync
 that failed before the run and that Argo CD is not retrying is started once more.
 
+`argocd-bootstrap.sh` holds the inputs, pinned versions and shared helpers; each
+step is a file in `.github/scripts/bootstrap/` (`10-config.sh` … `70-wait-for-sync.sh`),
+sourced in the order the script lists them. An unexpected failure names the file
+and line. **Script tests** (on PRs that touch `.github/scripts`) shellchecks them as
+one program and runs `.github/scripts/tests/argocd-bootstrap/run.sh`: the Application
+and sync-wait stages against stubbed `kubectl` and `aws`, one case per outcome above
+(first dev deploy, failed sync, old failure, refresh not yet processed, degraded,
+no image, unpinned prod). Run it locally the same way; `SHOW=1` prints each case's
+output and calls.
+
 Prod's Application is only created once `overlays/prod` is pinned to a master
 release, so prod never deploys placeholders. After merging the first promotion PR,
 run Apply infrastructure for prod once.

@@ -1,0 +1,7 @@
+ENV_NAME=dev
+PINNED=true
+EXIT=1
+# Nothing deployable for the whole wait (no image pinned): the timeout says so.
+expect ::error title=Argo CD dev::No release image is set on the dev Application after 15 minutes
+expect ::warning title=Image Updater errors::
+reject Deployed:

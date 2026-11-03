@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Stub kubectl for run.sh: replays cases/<case>/app.N.json, logs every call.
+# shellcheck disable=SC2012,SC2001
+echo "kubectl $*" >> "$T/calls.log"
+args="$*"
+case "$args" in
+  *"get application axoview -o json"*)
+    n=$(cat "$T/n" 2>/dev/null || echo 0); f="$T/app.$n.json"
+    [ -f "$f" ] || f="$(ls "$T"/app.*.json | sort -t. -k2 -n | tail -1)"
+    echo $((n+1)) > "$T/n"
+    [ "$(cat "$f")" = MISSING ] && exit 1
+    cat "$f" ;;
+  *"get application axoview"*) [ "$(cat "$T/app.0.json")" = MISSING ] && exit 1; exit 0 ;;
+  *"get pods"*) echo '{"items":[{"metadata":{"name":"axoview-api-1"},"status":{"phase":"Pending","containerStatuses":[{"name":"api","image":"x/axoview-api:latest","state":{"waiting":{"reason":"ImagePullBackOff","message":"pull access denied"}}}]}}]}' ;;
+  *"get jobs"*) echo '{"items":[{"metadata":{"name":"axoview-api-smoke-test"},"status":{"conditions":[{"type":"Failed","status":"True"}]}}]}' ;;
+  *"logs job/"*) echo "/healthz did not report ok: true" ;;
+  *"get events"*) echo "Warning  Failed  pod/axoview-api-1  Failed to pull image" ;;
+  *"logs -l"*) echo 'time=x level=error msg="could not get tags"' ;;
+  *"create -f"*"--dry-run=client"*) python3 -c 'import sys,yaml,json; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$(echo "$args" | sed 's/.*create -f \([^ ]*\).*/\1/')" ;;
+  *"create -f -"*) cat > "$T/created.json" ;;
+  *) : ;;
+esac

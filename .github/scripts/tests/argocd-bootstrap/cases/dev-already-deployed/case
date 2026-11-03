@@ -1,0 +1,9 @@
+ENV_NAME=dev
+PINNED=true
+EXIT=0
+# An existing Application is applied, not recreated, and Image Updater's pins stay.
+expect kubectl apply -f
+expect argocd.argoproj.io/refresh=normal
+expect ::notice title=Argo CD dev::Deployed: sync=Synced health=Healthy operation=Succeeded images=axoview-backend:dev-cbe4b53
+reject kubectl create -f -
+reject describe-images
