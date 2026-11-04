@@ -47,6 +47,9 @@
 #   environments (repository variables DEV_ACCOUNTS / PROD_ACCOUNTS override).
 #   Axoview builds before master-6987277 have no Cognito support and reject
 #   AUTH_MODE=cognito: set ACCOUNTS off before rolling an environment back to one.
+#   AI_ASSISTANT, AI_DIAGRAM_CONTEXT (optional), AI_BEDROCK_MODEL_ID,
+#   AI_GUARDRAIL_ID, AI_GUARDRAIL_VERSION (from SSM): the AI assistant; see
+#   bootstrap/ai-settings.sh.
 set -euo pipefail
 # An unexpected failure used to end the job with only "exit code 1": name the
 # file (this script or a bootstrap/ stage), line and command, since this job's
@@ -102,57 +105,11 @@ else
 fi
 echo "Accounts (Cognito sign-in, cloud workspaces) in $ENV_NAME: $ACCOUNTS"
 
-# AI assistant (Axoview's chat widget; docs/ai/README.md). off: hidden; on:
-# signed-in users; guests: everyone, also without an account (dev only until
-# guest rate limits and a budget exist). Unset = on for dev, off for prod.
-# Every flag is written explicitly; only chat (and guest) can be true here.
-# Diagram context, MCP, RAG and agent writes stay false until their stage ships.
-if [ -z "${AI_ASSISTANT:-}" ]; then
-  if [ "$ENV_NAME" = dev ]; then AI_ASSISTANT=on; else AI_ASSISTANT=off; fi
-fi
-AI_CHAT=false
-AI_GUEST=false
-case "$(tr '[:upper:]' '[:lower:]' <<<"$AI_ASSISTANT")" in
-  on|true) AI_ASSISTANT=on; AI_CHAT=true ;;
-  guests) AI_ASSISTANT=guests; AI_CHAT=true; AI_GUEST=true ;;
-  off|false) AI_ASSISTANT=off ;;
-  *) echo "::error::AI_ASSISTANT must be on, guests or off. Got: $AI_ASSISTANT"; exit 1 ;;
-esac
-if [ "$AI_ASSISTANT" = guests ] && [ "$ENV_NAME" = prod ]; then
-  echo "::error::AI_ASSISTANT=guests is not allowed in prod yet: guest access needs rate limits, a budget and an emergency shutoff first (docs/ai/README.md). Use on or off."
-  exit 1
-fi
-if [ "$AI_ASSISTANT" = on ] && [ "$ACCOUNTS" = off ]; then
-  echo "::warning title=AI assistant::AI_ASSISTANT is on but accounts are off in $ENV_NAME, so nobody is signed in and the assistant stays hidden."
-fi
-AI_SETTINGS=(
-  --from-literal=AI_CHAT_ENABLED="$AI_CHAT"
-  --from-literal=AI_GUEST_ENABLED="$AI_GUEST"
-  --from-literal=AI_DIAGRAM_CONTEXT_ENABLED=false
-  --from-literal=AI_MCP_ENABLED=false
-  --from-literal=AI_RAG_ENABLED=false
-  --from-literal=AI_AGENT_WRITE_ENABLED=false
-)
-# Live answers from Bedrock Nova (Axoview phase 2) need the model and the
-# guardrail, which exist only when Terraform's ai_nova_enabled is on
-# (modules/environment/ai.tf, loaded from SSM). Without them the API reports
-# liveChat false and the assistant keeps its mock preview.
-AI_MODE=preview
-if [ "$AI_CHAT" = true ] && [ -n "${AI_BEDROCK_MODEL_ID:-}" ] && [ -n "${AI_GUARDRAIL_ID:-}" ] && [ -n "${AI_GUARDRAIL_VERSION:-}" ]; then
-  AI_SETTINGS+=(
-    --from-literal=AI_BEDROCK_MODEL_ID="$AI_BEDROCK_MODEL_ID"
-    --from-literal=AI_GUARDRAIL_ID="$AI_GUARDRAIL_ID"
-    --from-literal=AI_GUARDRAIL_VERSION="$AI_GUARDRAIL_VERSION"
-  )
-  AI_MODE="live Nova chat ($AI_BEDROCK_MODEL_ID, guardrail $AI_GUARDRAIL_ID v$AI_GUARDRAIL_VERSION)"
-elif [ "$AI_CHAT" = true ]; then
-  AI_MODE="mock preview (ai_nova_enabled is off for $ENV_NAME)"
-fi
-if [ "$AI_ASSISTANT" = off ]; then
-  echo "AI assistant in $ENV_NAME: off"
-else
-  echo "AI assistant in $ENV_NAME: $AI_ASSISTANT, $AI_MODE"
-fi
+# AI assistant settings (on/guests/off, page suggestions, live Nova chat):
+# see bootstrap/ai-settings.sh.
+# shellcheck source=bootstrap/ai-settings.sh
+. "$(dirname "$0")/bootstrap/ai-settings.sh"
+resolve_ai_settings || exit 1
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"

@@ -6,6 +6,7 @@ name: Script tests
 #     checked with its bootstrap/ stages as one program (-x),
 #   - the Argo CD bootstrap tests: Application creation and the sync wait, with
 #     stubbed kubectl and aws (.github/scripts/tests/argocd-bootstrap),
+#   - which AI_* flags the API gets per environment (tests/ai-settings),
 #   - the canary-abort Lambda's unit tests.
 on:
   pull_request:
@@ -45,6 +46,9 @@ jobs:
 
       - name: Argo CD bootstrap tests
         run: .github/scripts/tests/argocd-bootstrap/run.sh
+
+      - name: AI settings tests
+        run: .github/scripts/tests/ai-settings/run.sh
 
       - name: Canary-abort Lambda tests
         working-directory: modules/environment/lambda
