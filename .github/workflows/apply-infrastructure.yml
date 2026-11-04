@@ -82,6 +82,9 @@ jobs:
       # Optional: Axoview AI chat with Bedrock Nova (modules/environment/ai.tf), per
       # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is true.
       TF_VAR_ai_nova_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_NOVA_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_NOVA_ENABLED) || 'false' }}
+      # Optional: the user manual as an S3 Vectors index for the assistant and MCP
+      # (modules/environment/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is true.
+      TF_VAR_ai_docs_search_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_DOCS_SEARCH_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_DOCS_SEARCH_ENABLED) || 'false' }}
       # Optional (free key from infracost.io): prices the plan. Without it the
       # cost step is skipped.
       INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
@@ -439,6 +442,9 @@ jobs:
           # changes to the open page); unset = on for dev, off for prod. Needs
           # live Nova chat (PROD_/DEV_AI_NOVA_ENABLED).
           AI_DIAGRAM_CONTEXT: ${{ (inputs.target == 'prod' && vars.PROD_AI_DIAGRAM_CONTEXT) || (inputs.target != 'prod' && vars.DEV_AI_DIAGRAM_CONTEXT) || '' }}
+          # Optional on/off for the public, read-only MCP endpoint serving the user
+          # manual (/api/mcp); unset = on for dev, off for prod.
+          AI_MCP_DOCS: ${{ (inputs.target == 'prod' && vars.PROD_AI_MCP_DOCS) || (inputs.target != 'prod' && vars.DEV_AI_MCP_DOCS) || '' }}
           # API canary (section 2c of the script); the apply job checked them.
           API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
           API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}

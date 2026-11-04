@@ -437,6 +437,7 @@ resource "aws_cloudwatch_dashboard" "observability" {
             aws_cloudwatch_metric_alarm.canary_unhealthy[*].arn,
             aws_cloudwatch_metric_alarm.ai_errors[*].arn,
             aws_cloudwatch_metric_alarm.ai_blocked_spike[*].arn,
+            aws_cloudwatch_metric_alarm.docs_index_failed[*].arn,
             [for alarm in aws_cloudwatch_metric_alarm.api_containers : alarm.arn],
             [for alarm in aws_cloudwatch_metric_alarm.deploy_hooks : alarm.arn],
           )

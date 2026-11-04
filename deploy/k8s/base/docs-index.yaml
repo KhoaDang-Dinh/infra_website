@@ -1,0 +1,75 @@
+# Keeps the public docs vector index (S3 Vectors, modules/environment/docs_search.tf)
+# in step with the user manual the released API image ships, after every
+# successful Argo CD sync.
+#
+# Runs the API image's own indexer (Axoview src/cli/index-manual.js): it
+# re-embeds only sections whose content changed and deletes removed ones, so a
+# release that leaves the manual alone makes no Bedrock call. It prints one
+# `axoview_docs_index result=ok|skipped|failed ...` line and always exits 0:
+# the API falls back to keyword search, so a failed index never fails a sync.
+# Without an index configured (ai_docs_search_enabled off), or with an API
+# image older than the indexer, it skips.
+#
+# AWS access: EKS Pod Identity, role <project>-<env>-docs-indexer (write to
+# the index, embed with the configured model). The API role can only query.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: axoview-docs-indexer
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: axoview-docs-index
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: axoview-docs-indexer
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: index
+          image: axoview-api
+          workingDir: /app
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              if [ -f src/cli/index-manual.js ]; then
+                node src/cli/index-manual.js
+              else
+                echo "axoview_docs_index result=skipped reason=image_without_indexer"
+              fi
+              exit 0
+          envFrom:
+            - configMapRef:
+                name: axoview-runtime-config
+                optional: true
+          env:
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: tmp
+          emptyDir: {}

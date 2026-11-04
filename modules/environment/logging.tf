@@ -40,6 +40,33 @@ locals {
   } : {}
 }
 
+# Public docs search (docs_search.tf): the docs-index Job's result and the
+# public MCP endpoint's traffic (Axoview src/cli/index-manual.js, src/ai/mcp.js;
+# neither logs query text).
+locals {
+  docs_metric_filters = local.docs_search_enabled ? {
+    docs_index_failed = "\"axoview_docs_index\" \"result=failed\""
+    docs_index_ok     = "\"axoview_docs_index\" \"result=ok\""
+    mcp_requests      = "\"mcp.request\""
+  } : {}
+}
+
+resource "aws_cloudwatch_log_metric_filter" "docs" {
+  for_each = local.docs_metric_filters
+
+  name           = "${local.name}-${replace(each.key, "_", "-")}"
+  log_group_name = aws_cloudwatch_log_group.container_insights["application"].name
+  pattern        = each.value
+
+  metric_transformation {
+    namespace     = local.ai_metric_namespace
+    name          = each.key
+    value         = "1"
+    default_value = "0"
+    unit          = "Count"
+  }
+}
+
 resource "aws_cloudwatch_log_metric_filter" "ai" {
   for_each = local.ai_metric_filters
 

@@ -58,16 +58,31 @@ spec:
           command: ["/bin/bash", "-ec"]
           args:
             - |
+              # Hashed assets are immutable. The public manual and llms.txt keep
+              # their names across releases, so like the HTML entry points they
+              # must be revalidated (5 minutes for AI crawlers) and carry UTF-8.
               aws s3 sync /work/ "s3://$FRONTEND_BUCKET/" \
-                --delete --exclude "*.html" \
+                --delete --exclude "*.html" --exclude "docs/manual/*" --exclude "llms*.txt" \
                 --cache-control "public,max-age=31536000,immutable" --only-show-errors
               find /work -type f -name '*.html' | while read -r file; do
                 aws s3 cp "$file" "s3://$FRONTEND_BUCKET/${file#/work/}" \
                   --content-type "text/html; charset=utf-8" \
                   --cache-control "no-cache, no-store, must-revalidate" --only-show-errors
               done
+              if [ -d /work/docs/manual ]; then
+                aws s3 sync /work/docs/manual/ "s3://$FRONTEND_BUCKET/docs/manual/" --delete \
+                  --content-type "text/markdown; charset=utf-8" \
+                  --cache-control "public,max-age=300" --only-show-errors
+              fi
+              for file in /work/llms.txt /work/llms-full.txt; do
+                [ -f "$file" ] || continue
+                aws s3 cp "$file" "s3://$FRONTEND_BUCKET/${file#/work/}" \
+                  --content-type "text/plain; charset=utf-8" \
+                  --cache-control "public,max-age=300" --only-show-errors
+              done
               id="$(aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
-                --paths "/" "/index.html" "/app" "/app.html" --query Invalidation.Id --output text)"
+                --paths "/" "/index.html" "/app" "/app.html" "/docs/manual/*" "/llms.txt" "/llms-full.txt" \
+                --query Invalidation.Id --output text)"
               echo "Published frontend to s3://$FRONTEND_BUCKET; waiting for CloudFront invalidation $id."
               aws cloudfront wait invalidation-completed --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" --id "$id"
               echo "Frontend is live."

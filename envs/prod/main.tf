@@ -48,6 +48,7 @@ module "environment" {
   api_canary_weight        = var.api_canary_weight
   alert_email              = var.alert_email
   ai_nova_enabled          = var.ai_nova_enabled
+  ai_docs_search_enabled   = var.ai_docs_search_enabled
   synthetic_checks_enabled = true
   cost_controls_enabled    = true # account-wide budgets and anomaly detection (dev shares the account)
   cost_anomaly_monitor_arn = var.cost_anomaly_monitor_arn

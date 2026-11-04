@@ -46,6 +46,9 @@ mock_provider "aws" {
   mock_resource "aws_launch_template" {
     defaults = { id = "lt-0123456789abcdef0" }
   }
+  mock_resource "aws_s3vectors_index" {
+    defaults = { index_arn = "arn:aws:s3vectors:ap-southeast-1:123456789012:bucket/axoview-dev-docs/index/manual" }
+  }
   mock_resource "aws_bedrock_guardrail" {
     defaults = { guardrail_arn = "arn:aws:bedrock:ap-southeast-1:123456789012:guardrail/abc123", guardrail_id = "abc123" }
   }
@@ -170,4 +173,81 @@ run "rejects_models_other_than_nova" {
   }
 
   expect_failures = [var.ai_model_id]
+}
+
+# --- Public docs search (docs_search.tf) ----------------------------------------
+
+run "docs_search_off_by_default" {
+  command = apply
+
+  assert {
+    condition = (
+      length(aws_s3vectors_index.manual) == 0 && length(aws_iam_role.docs_indexer) == 0 &&
+      length(aws_iam_role_policy.app_docs_search) == 0 &&
+      length([for key in keys(aws_ssm_parameter.deployment) : key if startswith(key, "docs_")]) == 0
+    )
+    error_message = "With ai_docs_search_enabled unset there must be no index, no indexer role, no API grant and no docs SSM settings."
+  }
+}
+
+run "docs_search_is_query_only_for_the_api" {
+  command = apply
+
+  variables {
+    ai_docs_search_enabled = true
+  }
+
+  assert {
+    condition = (
+      aws_s3vectors_index.manual[0].dimension == 1024 && aws_s3vectors_index.manual[0].distance_metric == "cosine" &&
+      aws_s3vectors_vector_bucket.docs[0].vector_bucket_name == "axoview-dev-docs"
+    )
+    error_message = "The index must match Cohere Embed v3 (1024 floats, cosine) in the environment's docs bucket."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.app_docs_search[0].policy).Statement[0].Action == ["s3vectors:QueryVectors", "s3vectors:GetVectors"] &&
+      jsondecode(aws_iam_role_policy.app_docs_search[0].policy).Statement[0].Resource == "arn:aws:s3vectors:ap-southeast-1:123456789012:bucket/axoview-dev-docs/index/manual" &&
+      jsondecode(aws_iam_role_policy.app_docs_search[0].policy).Statement[1].Resource == "arn:aws:bedrock:ap-southeast-1::foundation-model/cohere.embed-multilingual-v3"
+    )
+    error_message = "The API may only query the docs index and embed with the configured model."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for policy in [aws_iam_role_policy.app_docs_search[0].policy, aws_iam_role_policy.docs_indexer[0].policy] : [
+        for statement in jsondecode(policy).Statement : [for resource in flatten([statement.Resource]) : resource != "*"]
+      ]
+    ]))
+    error_message = "No docs search statement may use a wildcard resource."
+  }
+
+  assert {
+    condition = (
+      aws_eks_pod_identity_association.docs_indexer[0].service_account == "axoview-docs-indexer" &&
+      contains(jsondecode(aws_iam_role_policy.docs_indexer[0].policy).Statement[0].Action, "s3vectors:PutVectors")
+    )
+    error_message = "Only the docs-index Job's service account gets the role that writes the index."
+  }
+
+  assert {
+    condition = (
+      aws_ssm_parameter.deployment["docs_vector_bucket"].value == "axoview-dev-docs" &&
+      aws_ssm_parameter.deployment["docs_vector_index"].value == "manual" &&
+      aws_ssm_parameter.deployment["ai_embed_model_id"].value == "cohere.embed-multilingual-v3"
+    )
+    error_message = "The bootstrap reads the index and model from SSM."
+  }
+}
+
+run "rejects_embedding_models_of_another_size" {
+  command = plan
+
+  variables {
+    ai_docs_search_enabled = true
+    ai_embed_model_id      = "amazon.titan-embed-text-v2:0"
+  }
+
+  expect_failures = [var.ai_embed_model_id]
 }

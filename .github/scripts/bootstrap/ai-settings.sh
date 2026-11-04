@@ -11,14 +11,20 @@
 #                      assistant can suggest changes (it never edits). Unset =
 #                      on for dev, off for prod. Takes effect only with live
 #                      Nova chat; prod needs the privacy notice first.
+#   AI_MCP_DOCS        on/off: the public, read-only MCP endpoint (/api/mcp)
+#                      that serves the user manual to any MCP client. Unset =
+#                      on for dev, off for prod. Independent of chat.
 #   AI_BEDROCK_MODEL_ID, AI_GUARDRAIL_ID, AI_GUARDRAIL_VERSION: from SSM, set
 #                      only when Terraform's ai_nova_enabled is on.
+#   AI_DOCS_VECTOR_BUCKET, AI_DOCS_VECTOR_INDEX, AI_EMBED_MODEL_ID: from SSM,
+#                      set only when Terraform's ai_docs_search_enabled is on;
+#                      without them manual search is keyword-only.
 # Outputs: AI_SETTINGS (kubectl --from-literal arguments, every AI_* flag
 #   written explicitly), AI_MODE (one line for the log). Returns 1 on an
 #   invalid input, after printing the error.
 #
-# MCP, RAG over private data and agent writes stay false until their stage
-# ships.
+# Workspace MCP (OAuth), RAG over private data and agent writes stay false
+# until their stage ships.
 
 resolve_ai_settings() {
   local chat=false guest=false context=false
@@ -48,6 +54,16 @@ resolve_ai_settings() {
     *) echo "::error::AI_DIAGRAM_CONTEXT must be on or off. Got: $AI_DIAGRAM_CONTEXT"; return 1 ;;
   esac
 
+  if [ -z "${AI_MCP_DOCS:-}" ]; then
+    if [ "$ENV_NAME" = dev ]; then AI_MCP_DOCS=on; else AI_MCP_DOCS=off; fi
+  fi
+  local mcp_docs=false
+  case "$(tr '[:upper:]' '[:lower:]' <<<"$AI_MCP_DOCS")" in
+    on|true) AI_MCP_DOCS=on; mcp_docs=true ;;
+    off|false) AI_MCP_DOCS=off ;;
+    *) echo "::error::AI_MCP_DOCS must be on or off. Got: $AI_MCP_DOCS"; return 1 ;;
+  esac
+
   # Live answers from Bedrock Nova need the model and the guardrail, which
   # exist only when Terraform's ai_nova_enabled is on (modules/environment/ai.tf,
   # loaded from SSM). Without them the API reports liveChat false and the
@@ -65,9 +81,21 @@ resolve_ai_settings() {
     --from-literal=AI_GUEST_ENABLED="$guest"
     --from-literal=AI_DIAGRAM_CONTEXT_ENABLED="$context"
     --from-literal=AI_MCP_ENABLED=false
+    --from-literal=AI_MCP_DOCS_ENABLED="$mcp_docs"
     --from-literal=AI_RAG_ENABLED=false
     --from-literal=AI_AGENT_WRITE_ENABLED=false
   )
+  # The manual's vector index (docs_search.tf): used by the assistant and MCP
+  # search, and by the docs-index Job that fills it.
+  local docs_search=keyword
+  if [ -n "${AI_DOCS_VECTOR_BUCKET:-}" ] && [ -n "${AI_DOCS_VECTOR_INDEX:-}" ]; then
+    AI_SETTINGS+=(
+      --from-literal=AI_DOCS_VECTOR_BUCKET="$AI_DOCS_VECTOR_BUCKET"
+      --from-literal=AI_DOCS_VECTOR_INDEX="$AI_DOCS_VECTOR_INDEX"
+      --from-literal=AI_EMBED_MODEL_ID="${AI_EMBED_MODEL_ID:-cohere.embed-multilingual-v3}"
+    )
+    docs_search="keyword + vector ($AI_DOCS_VECTOR_BUCKET/$AI_DOCS_VECTOR_INDEX)"
+  fi
   AI_MODE=preview
   if [ "$live" = true ]; then
     AI_SETTINGS+=(
@@ -93,4 +121,5 @@ resolve_ai_settings() {
   else
     echo "AI assistant in $ENV_NAME: $AI_ASSISTANT, $AI_MODE"
   fi
+  echo "Manual search in $ENV_NAME: $docs_search; public MCP (/api/mcp): $AI_MCP_DOCS"
 }

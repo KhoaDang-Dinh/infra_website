@@ -233,3 +233,20 @@ variable "cost_anomaly_monitor_arn" {
   type        = string
   default     = ""
 }
+
+variable "ai_docs_search_enabled" {
+  description = "Public docs search (docs_search.tf): an S3 Vectors index of the Axoview user manual, the docs-index Job's role and the API's query grant. Off by default; the API then searches the manual by keyword only."
+  type        = bool
+  default     = false
+}
+
+variable "ai_embed_model_id" {
+  description = "Embedding model for docs search. Cohere Embed v3 (1024 dimensions, the index's size); multilingual by default so questions in the app's other languages match the English manual. Titan Text Embeddings V2 is not offered in ap-southeast-1."
+  type        = string
+  default     = "cohere.embed-multilingual-v3"
+
+  validation {
+    condition     = contains(["cohere.embed-multilingual-v3", "cohere.embed-english-v3"], var.ai_embed_model_id)
+    error_message = "ai_embed_model_id must be cohere.embed-multilingual-v3 or cohere.embed-english-v3 (1024-dimension models the index is built for)."
+  }
+}

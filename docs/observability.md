@@ -53,6 +53,7 @@ it, or nothing is delivered. A rebuilt environment sends a new one. Without
 | `deploy-smoke-test-failed`, `deploy-frontend-publish-failed` | an Argo CD PostSync Job failed (it stays until the next sync, so the alarm clears when a sync succeeds) | the release did not ship: the site keeps the old frontend |
 
 | `ai-errors`, `ai-blocked-spike` (with `ai_nova_enabled`) | AI requests failing (5+ in 2 of 3 five-minute periods); 20+ requests blocked by the guardrail or tripwire in 15 minutes | Bedrock, guardrail or IAM failure; a prompt-injection or abuse attempt, or a guardrail that is too strict |
+| `docs-index-failed` (with `ai_docs_search_enabled`) | The docs-index Job logged `axoview_docs_index result=failed` within the hour | The manual's vector index is stale or empty; search still works keyword-only. `reason=AccessDeniedException` on a first run: enable Cohere Embed model access in Bedrock for the account and region |
 | `site-app-down`, `site-api-down` (prod; dev only while its WAF allowlist is OFF) | Route 53 health checkers outside AWS cannot load the app shell or `/api/config` through CloudFront for 2 minutes | visitors are affected: CloudFront, S3, DNS, the certificate or the API; the ALB alarms cannot see the first four |
 
 The container alarms read Container Insights' per-workload container states

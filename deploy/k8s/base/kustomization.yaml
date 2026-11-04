@@ -15,6 +15,7 @@ resources:
   - workload.yaml
   - smoke-test.yaml
   - frontend-publish.yaml
+  - docs-index.yaml
   - release-report.yaml
 
 # The release reporter's script (release-report.py), mounted by its hooks.

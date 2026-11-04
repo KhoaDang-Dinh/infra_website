@@ -24,6 +24,10 @@ locals {
     ai_bedrock_model_id  = var.ai_model_id
     ai_guardrail_id      = aws_bedrock_guardrail.ai[0].guardrail_id
     ai_guardrail_version = aws_bedrock_guardrail_version.ai[0].version
+    } : {}, local.docs_search_enabled ? {
+    docs_vector_bucket = aws_s3vectors_vector_bucket.docs[0].vector_bucket_name
+    docs_vector_index  = aws_s3vectors_index.manual[0].index_name
+    ai_embed_model_id  = var.ai_embed_model_id
   } : {})
 }
 
