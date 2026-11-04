@@ -15,7 +15,7 @@ check() {
   local name="$1" want_exit="$2" want="$3"; shift 4
   local out code got
   out="$(
-    unset AI_ASSISTANT AI_DIAGRAM_CONTEXT AI_BEDROCK_MODEL_ID AI_GUARDRAIL_ID AI_GUARDRAIL_VERSION
+    unset AI_ASSISTANT AI_DIAGRAM_CONTEXT AI_MCP_DOCS AI_BEDROCK_MODEL_ID AI_GUARDRAIL_ID AI_GUARDRAIL_VERSION AI_DOCS_VECTOR_BUCKET AI_DOCS_VECTOR_INDEX AI_EMBED_MODEL_ID
     ACCOUNTS=on
     for assignment in "$@"; do export "${assignment?}"; done
     resolve_ai_settings || exit $?
@@ -59,5 +59,17 @@ check "dev guests" 0 "AI_CHAT_ENABLED=true AI_GUEST_ENABLED=true" -- ENV_NAME=de
 check "prod guests is refused" 1 "" -- ENV_NAME=prod AI_ASSISTANT=guests
 check "an unknown AI_DIAGRAM_CONTEXT is refused" 1 "" -- ENV_NAME=dev AI_DIAGRAM_CONTEXT=maybe
 check "an unknown AI_ASSISTANT is refused" 1 "" -- ENV_NAME=dev AI_ASSISTANT=sometimes
+
+DOCS=(AI_DOCS_VECTOR_BUCKET=axoview-dev-docs AI_DOCS_VECTOR_INDEX=manual)
+check "dev: public MCP on by default, keyword-only search without an index" 0 \
+  "AI_MCP_DOCS_ENABLED=true AI_MCP_ENABLED=false" -- ENV_NAME=dev
+check "prod: public MCP off by default" 0 "AI_MCP_DOCS_ENABLED=false" -- ENV_NAME=prod
+check "prod, MCP switched on" 0 "AI_MCP_DOCS_ENABLED=true" -- ENV_NAME=prod AI_MCP_DOCS=on
+check "an unknown AI_MCP_DOCS is refused" 1 "" -- ENV_NAME=dev AI_MCP_DOCS=public
+check "with the docs index: bucket, index and the default embedding model" 0 \
+  "AI_DOCS_VECTOR_BUCKET=axoview-dev-docs AI_DOCS_VECTOR_INDEX=manual AI_EMBED_MODEL_ID=cohere.embed-multilingual-v3" \
+  -- ENV_NAME=dev "${DOCS[@]}"
+check "docs index settings do not depend on the assistant" 0 \
+  "AI_CHAT_ENABLED=false AI_DOCS_VECTOR_BUCKET=axoview-dev-docs" -- ENV_NAME=prod "${DOCS[@]}"
 
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed."; exit 1; }

@@ -51,3 +51,9 @@ variable "cost_anomaly_monitor_arn" {
   type        = string
   default     = ""
 }
+
+variable "ai_docs_search_enabled" {
+  description = "Public docs search: the user manual as an S3 Vectors index (modules/environment/docs_search.tf). GitHub variable PROD_AI_DOCS_SEARCH_ENABLED, as TF_VAR_ai_docs_search_enabled. Off by default."
+  type        = bool
+  default     = false
+}

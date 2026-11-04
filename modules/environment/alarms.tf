@@ -338,6 +338,24 @@ resource "aws_cloudwatch_metric_alarm" "ai_errors" {
   ok_actions          = local.alarm_actions
 }
 
+resource "aws_cloudwatch_metric_alarm" "docs_index_failed" {
+  count = local.docs_search_enabled ? 1 : 0
+
+  alarm_name        = "${local.name}-docs-index-failed"
+  alarm_description = "The docs-index Job could not update the manual's vector index after a release, so the assistant and MCP search fall back to keyword-only search (still working). Its log line 'axoview_docs_index result=failed reason=...' says why; AccessDeniedException on the first run usually means Cohere Embed model access is not enabled in Bedrock for this account and region. ${local.where_to_look}"
+  namespace         = local.ai_metric_namespace
+  metric_name       = "docs_index_failed"
+  statistic         = "Sum"
+  period            = 3600
+
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
 resource "aws_cloudwatch_metric_alarm" "ai_blocked_spike" {
   count = local.ai_enabled ? 1 : 0
 

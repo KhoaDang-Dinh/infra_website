@@ -143,6 +143,12 @@ the **prod** stack (`cost_controls_enabled`, `modules/environment/cost.tf`). The
   subscription attaches to it instead of creating one.
 - API request quotas bound how many AI calls are made, not what they cost; the Bedrock budget is the
   money warning.
+- Docs search (`ai_docs_search_enabled`, `docs_search.tf`) adds an S3 Vectors index of about 52
+  vectors (cents a month) and one Cohere embedding call per search. The docs-index Job re-embeds
+  only changed sections, so a release that leaves the manual alone costs nothing. Public MCP
+  searches stop embedding after `AI_MCP_DAILY_VECTOR_LIMIT` per pod per day (default 2,000) and
+  continue keyword-only. The embedding calls bill under Amazon Bedrock, so the Bedrock budget
+  covers them.
 - To split dev from prod in Cost Explorer, activate the `Environment` tag as a cost allocation tag in
   Billing (every resource is tagged by the providers).
 - **Cost Explorer**: group by service. CloudWatch is the line most likely to drift; log retention
