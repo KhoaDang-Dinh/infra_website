@@ -1,0 +1,96 @@
+# shellcheck shell=bash
+# The AI assistant's runtime settings (docs/ai/README.md), sourced by
+# argocd-bootstrap.sh and by .github/scripts/tests/ai-settings/run.sh. Defines
+# resolve_ai_settings only; it changes nothing until called.
+#
+# Inputs (environment): ENV_NAME, ACCOUNTS (on/off, already normalised),
+#   AI_ASSISTANT       off: hidden; on: signed-in users; guests: everyone (dev
+#                      only). Unset = on for dev, off for prod.
+#   AI_DIAGRAM_CONTEXT on/off: the "Include this page" option, which sends a
+#                      description of the open page with a message so the
+#                      assistant can suggest changes (it never edits). Unset =
+#                      on for dev, off for prod. Takes effect only with live
+#                      Nova chat; prod needs the privacy notice first.
+#   AI_BEDROCK_MODEL_ID, AI_GUARDRAIL_ID, AI_GUARDRAIL_VERSION: from SSM, set
+#                      only when Terraform's ai_nova_enabled is on.
+# Outputs: AI_SETTINGS (kubectl --from-literal arguments, every AI_* flag
+#   written explicitly), AI_MODE (one line for the log). Returns 1 on an
+#   invalid input, after printing the error.
+#
+# MCP, RAG over private data and agent writes stay false until their stage
+# ships.
+
+resolve_ai_settings() {
+  local chat=false guest=false context=false
+  if [ -z "${AI_ASSISTANT:-}" ]; then
+    if [ "$ENV_NAME" = dev ]; then AI_ASSISTANT=on; else AI_ASSISTANT=off; fi
+  fi
+  case "$(tr '[:upper:]' '[:lower:]' <<<"$AI_ASSISTANT")" in
+    on|true) AI_ASSISTANT=on; chat=true ;;
+    guests) AI_ASSISTANT=guests; chat=true; guest=true ;;
+    off|false) AI_ASSISTANT=off ;;
+    *) echo "::error::AI_ASSISTANT must be on, guests or off. Got: $AI_ASSISTANT"; return 1 ;;
+  esac
+  if [ "$AI_ASSISTANT" = guests ] && [ "$ENV_NAME" = prod ]; then
+    echo "::error::AI_ASSISTANT=guests is not allowed in prod yet: guest access needs rate limits, a budget and an emergency shutoff first (docs/ai/README.md). Use on or off."
+    return 1
+  fi
+  if [ "$AI_ASSISTANT" = on ] && [ "${ACCOUNTS:-on}" = off ]; then
+    echo "::warning title=AI assistant::AI_ASSISTANT is on but accounts are off in $ENV_NAME, so nobody is signed in and the assistant stays hidden."
+  fi
+
+  if [ -z "${AI_DIAGRAM_CONTEXT:-}" ]; then
+    if [ "$ENV_NAME" = dev ]; then AI_DIAGRAM_CONTEXT=on; else AI_DIAGRAM_CONTEXT=off; fi
+  fi
+  case "$(tr '[:upper:]' '[:lower:]' <<<"$AI_DIAGRAM_CONTEXT")" in
+    on|true) AI_DIAGRAM_CONTEXT=on ;;
+    off|false) AI_DIAGRAM_CONTEXT=off ;;
+    *) echo "::error::AI_DIAGRAM_CONTEXT must be on or off. Got: $AI_DIAGRAM_CONTEXT"; return 1 ;;
+  esac
+
+  # Live answers from Bedrock Nova need the model and the guardrail, which
+  # exist only when Terraform's ai_nova_enabled is on (modules/environment/ai.tf,
+  # loaded from SSM). Without them the API reports liveChat false and the
+  # assistant keeps its mock preview.
+  local live=false
+  if [ "$chat" = true ] && [ -n "${AI_BEDROCK_MODEL_ID:-}" ] && [ -n "${AI_GUARDRAIL_ID:-}" ] && [ -n "${AI_GUARDRAIL_VERSION:-}" ]; then
+    live=true
+  fi
+  # The page description goes to the model, so it is only offered where a
+  # model answers; the mock preview has nothing to send it to.
+  if [ "$AI_DIAGRAM_CONTEXT" = on ] && [ "$live" = true ]; then context=true; fi
+
+  AI_SETTINGS=(
+    --from-literal=AI_CHAT_ENABLED="$chat"
+    --from-literal=AI_GUEST_ENABLED="$guest"
+    --from-literal=AI_DIAGRAM_CONTEXT_ENABLED="$context"
+    --from-literal=AI_MCP_ENABLED=false
+    --from-literal=AI_RAG_ENABLED=false
+    --from-literal=AI_AGENT_WRITE_ENABLED=false
+  )
+  AI_MODE=preview
+  if [ "$live" = true ]; then
+    AI_SETTINGS+=(
+      --from-literal=AI_BEDROCK_MODEL_ID="$AI_BEDROCK_MODEL_ID"
+      --from-literal=AI_GUARDRAIL_ID="$AI_GUARDRAIL_ID"
+      --from-literal=AI_GUARDRAIL_VERSION="$AI_GUARDRAIL_VERSION"
+    )
+    AI_MODE="live Nova chat ($AI_BEDROCK_MODEL_ID, guardrail $AI_GUARDRAIL_ID v$AI_GUARDRAIL_VERSION)"
+    if [ "$context" = true ]; then
+      AI_MODE+=", page suggestions on"
+    else
+      AI_MODE+=", page suggestions off"
+    fi
+  elif [ "$chat" = true ]; then
+    AI_MODE="mock preview (ai_nova_enabled is off for $ENV_NAME)"
+    [ "$AI_DIAGRAM_CONTEXT" = on ] && AI_MODE+=", page suggestions wait for live chat"
+  fi
+  if [ "$context" = true ] && [ "$ENV_NAME" = prod ]; then
+    echo "::notice title=AI page suggestions in prod::Signed-in users can send a description of the open page (item names, connections, page text) to Amazon Nova. Make sure the privacy notice covers this (docs/ai/README.md, user actions)."
+  fi
+  if [ "$AI_ASSISTANT" = off ]; then
+    echo "AI assistant in $ENV_NAME: off"
+  else
+    echo "AI assistant in $ENV_NAME: $AI_ASSISTANT, $AI_MODE"
+  fi
+}

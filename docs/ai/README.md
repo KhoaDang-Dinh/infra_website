@@ -1,6 +1,6 @@
 # Axoview AI infrastructure — Phase 0 baseline (2026-10-29)
 
-Status: design only. No infrastructure or production flags enabled in this stage.
+Status: stages 2 (Nova chat) and 4 (page suggestions, recommend-only) are built and opt-in; see the table.
 
 ## Current baseline
 CloudFront static S3 + /api/* ALB -> private EKS Pod Identity, authenticated server and S3/DynamoDB workspace storage; Cognito per environment; immutable backend images, Argo CD, and dev-to-prod release promotion. Existing API deployment min 2/max 6 replicas, 100m/128Mi requests and 500m/512Mi limits; review resource fit before streaming/model workloads. No Bedrock IAM grant, vector index, SQS AI worker, or MCP OAuth service currently deployed.
@@ -12,14 +12,14 @@ CloudFront static S3 + /api/* ALB -> private EKS Pod Identity, authenticated ser
 | 1 | None (mock UI), optional disabled config exposure from backend |
 | 2 | **Built, opt-in** (`ai_nova_enabled`, off in both environments; `modules/environment/ai.tf`): a Bedrock guardrail (content filters + prompt attack) and its pinned version, an API grant for exactly the configured Nova model (`apac.amazon.nova-lite-v1:0`: ap-southeast-1 has no in-region Nova Lite) and that guardrail, the model/guardrail IDs via SSM to the API, and DynamoDB TTL on `expiresAt` (always on). Cost and errors: the Bedrock budget (`cost.tf`, prod) and the AI error / blocked-request alarms (`alarms.tf`). `modules/environment/tests/ai.tftest.hcl` checks the grant stays this narrow (Terraform check, **Module tests**) |
 | 3 | SSE CloudFront/ALB non-buffering/timeout tests; monitoring; durable run-state storage |
-| 4 | Permission-aware data retrieval via existing S3/DynamoDB |
+| 4 | **Page suggestions built** (no new AWS resources): `AI_DIAGRAM_CONTEXT` (repository variables `DEV_AI_DIAGRAM_CONTEXT` / `PROD_AI_DIAGRAM_CONTEXT`, unset = on for dev, off for prod) sets the API's `AI_DIAGRAM_CONTEXT_ENABLED`, only while live Nova chat is on. The user ticks "Include this page"; the page description goes through the same guardrail and model grant, is never stored, and the assistant only recommends (Axoview ADR 0052 addendum 2026-11-04). Cost: up to ~24 KB more guardrail text and 1,200 output tokens per such message, inside the daily request caps and the Bedrock budget. Later: permission-aware retrieval via existing S3/DynamoDB |
 | 5 | MCP /api/mcp routing, OAuth issuer/protected resource /.well-known discovery, consent and revocation storage |
 | 6 | Async indexing, vector store, embedding IAM, deletion/revocation handling; evaluate costs before provision |
 | 7 | SQS + worker role only when durable multi-step agents justify them; audit and approval storage |
 | 8 | GitOps dev, load/security tests, canary and gated promotion |
 
 ## Feature flags
-The Axoview backend accepts `AI_CHAT_ENABLED`, `AI_GUEST_ENABLED`, `AI_DIAGRAM_CONTEXT_ENABLED`, `AI_MCP_ENABLED`, `AI_RAG_ENABLED`, `AI_AGENT_WRITE_ENABLED`, all default **false**. Phase 0 does **not** add SSM parameters; when introduced, source through existing SSM deployment contract and runtime ConfigMap, with explicit false defaults. Never use client /api/config booleans as authorization.
+The Axoview backend accepts `AI_CHAT_ENABLED`, `AI_GUEST_ENABLED`, `AI_DIAGRAM_CONTEXT_ENABLED`, `AI_MCP_ENABLED`, `AI_RAG_ENABLED`, `AI_AGENT_WRITE_ENABLED`, all default **false**. `argocd-bootstrap.sh` writes every one explicitly into `axoview-runtime-config` (`.github/scripts/bootstrap/ai-settings.sh`, tested by `.github/scripts/tests/ai-settings/run.sh`): chat and guests from `AI_ASSISTANT`, diagram context from `AI_DIAGRAM_CONTEXT`; MCP, RAG over private data and agent writes stay false until their stage ships. Never use client /api/config booleans as authorization.
 
 ## Security and rollout
 - Allow only least-privilege EKS Pod Identity IAM; no static AWS keys or wildcards for Bedrock actions.

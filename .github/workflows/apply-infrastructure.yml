@@ -435,6 +435,10 @@ jobs:
           # Optional on/guests/off for the AI assistant; unset = on for dev,
           # off for prod (argocd-bootstrap.sh).
           AI_ASSISTANT: ${{ (inputs.target == 'prod' && vars.PROD_AI_ASSISTANT) || (inputs.target != 'prod' && vars.DEV_AI_ASSISTANT) || '' }}
+          # Optional on/off for "Include this page" (the assistant suggests
+          # changes to the open page); unset = on for dev, off for prod. Needs
+          # live Nova chat (PROD_/DEV_AI_NOVA_ENABLED).
+          AI_DIAGRAM_CONTEXT: ${{ (inputs.target == 'prod' && vars.PROD_AI_DIAGRAM_CONTEXT) || (inputs.target != 'prod' && vars.DEV_AI_DIAGRAM_CONTEXT) || '' }}
           # API canary (section 2c of the script); the apply job checked them.
           API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
           API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
