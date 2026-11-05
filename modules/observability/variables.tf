@@ -112,3 +112,9 @@ variable "docs_search_enabled" {
   description = "Public docs search exists (ai module)."
   type        = bool
 }
+
+variable "mcp_tool_calls_alarm_threshold" {
+  description = "MCP tool calls per 5 minutes above which the mcp-surge alarm fires (twice in a row). The default is about 5 per second."
+  type        = number
+  default     = 1500
+}
