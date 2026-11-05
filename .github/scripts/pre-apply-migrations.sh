@@ -83,12 +83,11 @@ if grep -qxF 'module.environment.aws_eks_cluster.this' <<<"$STATE"; then
   STATE="$(terraform state list 2>/dev/null || true)"
 fi
 
-# Container Insights log groups (logging.tf): the add-on used to create them
-# outside Terraform, and they outlive a destroyed cluster, so adopt the ones
-# that exist; the apply creates the rest (with retention) before the add-on.
-for group in application dataplane host performance; do
-  adopt "module.environment.aws_cloudwatch_log_group.container_insights[\"$group\"]" "/aws/containerinsights/$NAME/$group"
-done
+# Container Insights log groups are adopted by Terraform's declarative
+# import blocks (envs/<env>/log-group-imports.tf). The old imperative
+# terraform import failed with "Invalid for_each argument" when cluster
+# attributes were not yet known, and this script treated it as a warning.
+# Never retry those imports here: discovery runs before the Terraform plan.
 
 if ! grep -qxF "$OLD_TG" <<<"$STATE"; then
   echo "No pending listener migration."
