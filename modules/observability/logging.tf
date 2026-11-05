@@ -86,7 +86,7 @@ locals {
 
   synthetic_widgets = [for widget in [
     {
-      type = "metric", x = 0, y = var.ai_enabled ? 81 : 74, width = 24, height = 4
+      type = "metric", x = 0, y = local.agents_y + local.agents_rows, width = 24, height = 4
       properties = {
         title   = "Site from outside (Route 53 health checks, 1 = healthy): app shell and /api/config"
         view    = "timeSeries", region = "us-east-1", period = 60, stat = "Minimum"
@@ -96,5 +96,12 @@ locals {
     },
   ] : widget if length(local.synthetic_checks) > 0]
 
-  operations_widgets = concat(local.ai_widgets, local.synthetic_widgets)
+  # AI chat (7 rows), then Agents (agents.tf), then the synthetic checks.
+  agents_y = var.ai_enabled ? 81 : 74
+
+  operations_widgets = concat(
+    local.ai_widgets,
+    [for w in local.agent_widgets : merge(w, { y = w.y + local.agents_y })],
+    local.synthetic_widgets,
+  )
 }
