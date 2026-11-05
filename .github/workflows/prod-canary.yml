@@ -8,7 +8,7 @@ name: Prod canary
 #           (CANARY_BAKE_MINUTES, default 60) with enough traffic, Promote dev
 #           to prod is started for it, which opens the promotion PR.
 # Aborting a bad canary does not wait for this: the canary alarms invoke a
-# Lambda that sends all traffic back to stable at once (modules/environment/canary.tf).
+# Lambda that sends all traffic back to stable at once (modules/edge/canary_weight.tf).
 #
 # Runs on the self-hosted runner, so the 15-minute schedule costs no Actions
 # minutes. Does nothing until prod has canary_follow_latest on.

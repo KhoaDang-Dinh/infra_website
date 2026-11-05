@@ -4,7 +4,7 @@
 # Run from an environment stack directory (envs/dev, envs/prod) after
 # `terraform init` and before `terraform plan`, with the same variables.
 #
-#   Google identity provider (modules/environment/google_sign_in.tf):
+#   Google identity provider (modules/identity/google_sign_in.tf):
 #   a provider named Google added to the user pool outside Terraform (by hand in
 #   the Cognito console, or by an apply whose state was lost) makes
 #   CreateIdentityProvider fail with "DuplicateProviderException: Google already
@@ -17,22 +17,23 @@
 set -euo pipefail
 
 : "${AWS_REGION:?AWS_REGION is required}"
-POOL_ADDR='module.environment.aws_cognito_user_pool.this'
-GOOGLE_ADDR='module.environment.aws_cognito_identity_provider.google[0]'
+# shellcheck source=state-lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/state-lib.sh"
+POOL_ADDR='module.environment.module.identity.aws_cognito_user_pool.this'
+GOOGLE_ADDR='module.environment.module.identity.aws_cognito_identity_provider.google[0]'
 GOOGLE_SECRET='axoview/google-oauth'
 
 STATE="$(terraform state list 2>/dev/null || true)"
-if ! grep -qxF "$POOL_ADDR" <<<"$STATE"; then
+if ! state_has "$POOL_ADDR"; then
   echo "No user pool in state yet (new environment); nothing to adopt."
   exit 0
 fi
-if grep -qxF "$GOOGLE_ADDR" <<<"$STATE"; then
+if state_has "$GOOGLE_ADDR"; then
   echo "Google identity provider is already managed by Terraform."
   exit 0
 fi
 
-POOL_ID="$(terraform show -json | jq -r --arg a "$POOL_ADDR" \
-  '[.values.root_module.child_modules[]?.resources[]? | select(.address == $a) | .values.id][0] // empty')"
+POOL_ID="$(state_attr "$POOL_ADDR" .id)"
 if [ -z "$POOL_ID" ]; then
   echo "::error::Could not read the user pool ID of $POOL_ADDR from the state."
   exit 1

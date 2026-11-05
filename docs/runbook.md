@@ -41,8 +41,8 @@ as the EC2 instance profile, before any OIDC role is assumed. It builds two laye
 
 | Layer | Code | State (in your `TF_CONFIG_S3_URI` bucket) | Marker |
 |---|---|---|---|
-| 1. bootstrap | `bootstrap/artifacts` | `bootstrap/artifacts/terraform.tfstate` | `bootstrap/complete.json` |
-| 2. global DNS | `global/dns` | `bootstrap/global-dns/terraform.tfstate` | `bootstrap/global-dns.complete.json` |
+| 1. bootstrap | `envs/bootstrap/artifacts` | `bootstrap/artifacts/terraform.tfstate` | `bootstrap/complete.json` |
+| 2. global DNS | `envs/global/dns` | `bootstrap/global-dns/terraform.tfstate` | `bootstrap/global-dns.complete.json` |
 
 Each layer is skipped when its marker matches the current code (and, for global DNS, the
 `root_domain` and `ROUTE53_ZONE_ID` it was built with) and its SSM contract exists.
@@ -81,8 +81,8 @@ ECR; global DNS: the hosted zone and its contract). The foundation is shared by 
 prod, so:
 
 1. Merge the change into `dev`.
-2. Run **Apply infrastructure** (target `dev`) from `dev`. If `bootstrap/artifacts`,
-   `global/dns` or `ROOT_DOMAIN` changed, this run re-applies that foundation layer first
+2. Run **Apply infrastructure** (target `dev`) from `dev`. If `envs/bootstrap/artifacts`,
+   `envs/global/dns` or `ROOT_DOMAIN` changed, this run re-applies that foundation layer first
    (the EC2 role needs the bootstrap policy for that run), then the dev stack.
 3. Check the run: **Show OIDC claims and role trust** must say `sub matches the
    trust policy`, and the dev site must pass its smoke checks.
@@ -178,7 +178,7 @@ required reviewers there).
 
 | Run | Branch | Stack | Inputs (under `TF_CONFIG_S3_URI`) |
 |---|---|---|---|
-| Apply infrastructure, foundation step (any target) | `dev` (first build: any) | `bootstrap/artifacts`, `global/dns` | `root_domain` from `global.tfvars` if present, else `ROOT_DOMAIN`; saves `bootstrap/global-dns.tfvars.json` |
+| Apply infrastructure, foundation step (any target) | `dev` (first build: any) | `envs/bootstrap/artifacts`, `envs/global/dns` | `root_domain` from `global.tfvars` if present, else `ROOT_DOMAIN`; saves `bootstrap/global-dns.tfvars.json` |
 | Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` if present, else GitHub variables; saves `applied/dev.tfvars.json` |
 | Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` if present, else GitHub variables; saves `applied/prod.tfvars.json` |
 | Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables |

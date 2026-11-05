@@ -13,7 +13,7 @@
 # Follow-latest mode (CANARY_FOLLOW_LATEST=true, prod): the canary always runs.
 # Here it keeps the release it serves, or starts on the newest master build;
 # the Prod canary workflow (prod-canary.sh) moves it to each new build, and
-# its weight is the stored setting Terraform reads (canary.tf), not removed
+# its weight is the stored setting Terraform reads (modules/edge/canary_weight.tf), not removed
 # at 0.
 # Created here from the live stable Deployment, so the canary runs the same pod
 # spec, config and ServiceAccount with only the image changed. Not in Git and

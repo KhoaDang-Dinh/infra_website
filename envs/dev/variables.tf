@@ -58,13 +58,13 @@ variable "alert_email" {
 }
 
 variable "ai_nova_enabled" {
-  description = "Axoview AI chat with Bedrock Nova (modules/environment/ai.tf). GitHub variable DEV_AI_NOVA_ENABLED, as TF_VAR_ai_nova_enabled. Off by default."
+  description = "Axoview AI chat with Bedrock Nova (modules/ai/ai.tf). GitHub variable DEV_AI_NOVA_ENABLED, as TF_VAR_ai_nova_enabled. Off by default."
   type        = bool
   default     = false
 }
 
 variable "ai_docs_search_enabled" {
-  description = "Public docs search: the user manual as an S3 Vectors index (modules/environment/docs_search.tf). GitHub variable DEV_AI_DOCS_SEARCH_ENABLED, as TF_VAR_ai_docs_search_enabled. Off by default."
+  description = "Public docs search: the user manual as an S3 Vectors index (modules/ai/docs_search.tf). GitHub variable DEV_AI_DOCS_SEARCH_ENABLED, as TF_VAR_ai_docs_search_enabled. Off by default."
   type        = bool
   default     = false
 }

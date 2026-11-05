@@ -17,6 +17,6 @@ variable "existing_container_insights_log_groups" {
 
 import {
   for_each = var.existing_container_insights_log_groups
-  to       = module.environment.aws_cloudwatch_log_group.container_insights[each.key]
+  to       = module.environment.module.cluster.aws_cloudwatch_log_group.container_insights[each.key]
   id       = "/aws/containerinsights/axoview-prod/${each.value}"
 }

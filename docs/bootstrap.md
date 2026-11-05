@@ -49,7 +49,7 @@ workflows also use that bucket:
 - `<target>.tfvars` may not set `aws_region`, `artifact_bucket_name`, `ecr_repository_name`,
   `deployment_role_arn` or `release_sha`; those come from SSM, and the run fails if it tries.
   The same keys are dropped when a destroy reads the applied record.
-- Templates for the optional files are in `config/*.tfvars.example`.
+- Templates for the optional files sit next to their stacks: `envs/dev/terraform.tfvars.example`, `envs/prod/terraform.tfvars.example`, `envs/global/dns/terraform.tfvars.example`.
 - Access: the Terraform roles have `PowerUserAccess`, so a bucket in the **same account**
   works with no extra policy. A bucket in another account needs a bucket policy granting
   `s3:GetObject` and `s3:PutObject` to both `axoview-github-terraform-*` roles. Turn on bucket
@@ -78,7 +78,7 @@ bootstrap resumes where it stopped instead of leaving untracked buckets and role
 - After bootstrap, the `axoview-runner-discovery` policy includes read access to
   `complete.json` and `s3:ListBucket` on the bucket, so the check keeps working
   once the strong bootstrap policy is detached.
-- `complete.json` records a hash of `bootstrap/artifacts/*.tf`. When that code changes
+- `complete.json` records a hash of `envs/bootstrap/artifacts/*.tf`. When that code changes
   (for example a trust policy), the next **Apply infrastructure from `dev`** re-applies
   bootstrap automatically, so the EC2 role needs the bootstrap policy again at that point.
   Runs from `main` never re-apply it: they warn when `main` differs from what dev applied,
@@ -145,7 +145,7 @@ The self-hosted runner must be online before running the AWS workflows.
 
 Remote state uses the S3 backend with `use_lockfile=true`; DynamoDB state locking is not used.
 
-Bootstrap is layer 1 of the shared foundation; global DNS (`global/dns`) is layer 2 and is
+Bootstrap is layer 1 of the shared foundation; global DNS (`envs/global/dns`) is layer 2 and is
 built and torn down the same way, by the same identity. `.github/scripts/foundation.sh`
 runs `apply` in **Apply infrastructure** (bootstrap, then global DNS) and `destroy` in
 **Destroy shared infrastructure** (global DNS, then bootstrap), with the same state

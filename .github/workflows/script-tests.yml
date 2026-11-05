@@ -7,6 +7,7 @@ name: Script tests
 #   - the Argo CD bootstrap tests: Application creation and the sync wait, with
 #     stubbed kubectl and aws (.github/scripts/tests/argocd-bootstrap),
 #   - which AI_* flags the API gets per environment (tests/ai-settings),
+#   - the state address helpers (tests/state-lib),
 #   - the canary-abort Lambda's unit tests.
 on:
   pull_request:
@@ -15,7 +16,7 @@ on:
       - main
     paths:
       - ".github/scripts/**"
-      - "modules/environment/lambda/**"
+      - "modules/*/lambda/**"
       - ".github/workflows/script-tests.yml"
   workflow_dispatch:
 
@@ -53,6 +54,9 @@ jobs:
       - name: Existing CloudWatch log-group discovery tests
         run: bash .github/scripts/tests/log-group-imports/run.sh
 
+      - name: State address helper tests
+        run: .github/scripts/tests/state-lib/run.sh
+
       - name: Canary-abort Lambda tests
-        working-directory: modules/environment/lambda
+        working-directory: modules/observability/lambda
         run: python3 -m unittest -v test_canary_abort

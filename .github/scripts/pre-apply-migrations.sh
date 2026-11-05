@@ -4,7 +4,7 @@
 # `terraform plan`, with the same variables. Each step checks the state first,
 # so on an up-to-date environment this does nothing.
 #
-#   ALB pod target group (edge.tf): the listener moved from the node target
+#   ALB pod target group (modules/edge/edge.tf): the listener moved from the node target
 #   group (aws_lb_target_group.api, removed) to the pod target group
 #   (api_pods). Terraform does not order "update the listener" before "delete
 #   the old group", so an apply tries the delete first and fails with
@@ -19,7 +19,7 @@
 #   so the plan finds the listener as configured and only deletes the old,
 #   now unused group.
 #
-#   Container Insights log groups (logging.tf): created by the CloudWatch
+#   Container Insights log groups (modules/cluster/logs.tf): created by the CloudWatch
 #   add-on before Terraform managed them, and kept when a cluster is destroyed.
 #   Imported when they exist so Terraform can set their retention.
 #
@@ -35,21 +35,22 @@ set -euo pipefail
 : "${AWS_REGION:?AWS_REGION is required}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ENV_NAME="$(basename "$PWD")"   # envs/dev, envs/prod
-NAME="axoview-$ENV_NAME"        # local.name in modules/environment
+NAME="axoview-$ENV_NAME"        # local.name in modules/environment/main.tf
+# shellcheck source=state-lib.sh
+. "$HERE/state-lib.sh"
+ENV_ADDR='module.environment.module'
+# The node target group was removed before the module split: its only address
+# is the old one.
 OLD_TG='module.environment.aws_lb_target_group.api'
-NEW_TG='module.environment.aws_lb_target_group.api_pods'
-LISTENER='module.environment.aws_lb_listener.https'
+NEW_TG="$ENV_ADDR.edge.aws_lb_target_group.api_pods"
+LISTENER="$ENV_ADDR.edge.aws_lb_listener.https"
 
 STATE="$(terraform state list 2>/dev/null || true)"
 
-attr() {   # attr <address> <jq path under .values>: from the current state
-  terraform show -json | jq -r --arg a "$1" \
-    "[.values.root_module.child_modules[]?.resources[]? | select(.address == \$a) | .values$2][0] // empty"
-}
-
-# adopt <address> <import id>: import when missing from state and present in AWS.
+# adopt <address> <import id>: import when missing from state (under its new
+# or its pre-split address) and present in AWS.
 adopt() {
-  grep -qxF "$1" <<<"$STATE" && return 0
+  state_has "$1" && return 0
   [ -n "$2" ] || return 0
   local out
   # TF_CLI_ARGS_plan holds -var-file=<tfvars> when one is configured
@@ -64,19 +65,19 @@ adopt() {
   fi
 }
 
-if grep -qxF 'module.environment.aws_eks_cluster.this' <<<"$STATE"; then
-  CLUSTER_SG="$(attr module.environment.aws_eks_cluster.this '.vpc_config[0].cluster_security_group_id')"
-  ALB_SG="$(attr module.environment.aws_security_group.alb '.id')"
+if state_has "$ENV_ADDR.cluster.aws_eks_cluster.this"; then
+  CLUSTER_SG="$(state_attr "$ENV_ADDR.cluster.aws_eks_cluster.this" '.vpc_config[0].cluster_security_group_id')"
+  ALB_SG="$(state_attr "$ENV_ADDR.edge.aws_security_group.alb" '.id')"
   if [ -n "$CLUSTER_SG" ] && [ -n "$ALB_SG" ]; then
-    adopt 'module.environment.aws_security_group_rule.pods_from_alb' "${CLUSTER_SG}_ingress_tcp_3001_3001_${ALB_SG}"
+    adopt "$ENV_ADDR.edge.aws_security_group_rule.pods_from_alb" "${CLUSTER_SG}_ingress_tcp_3001_3001_${ALB_SG}"
   fi
-  adopt 'module.environment.aws_iam_role.lb_controller' "$NAME-lb-controller"
-  adopt 'module.environment.aws_iam_role_policy.lb_controller' "$NAME-lb-controller:$NAME-lb-controller-targets"
+  adopt "$ENV_ADDR.gitops.aws_iam_role.lb_controller" "$NAME-lb-controller"
+  adopt "$ENV_ADDR.gitops.aws_iam_role_policy.lb_controller" "$NAME-lb-controller:$NAME-lb-controller-targets"
   ASSOC="$(aws eks list-pod-identity-associations --region "$AWS_REGION" --cluster-name "$NAME" \
     --namespace kube-system --service-account aws-load-balancer-controller \
     --query 'associations[0].associationId' --output text 2>/dev/null || true)"
   if [ -n "$ASSOC" ] && [ "$ASSOC" != "None" ]; then
-    adopt 'module.environment.aws_eks_pod_identity_association.lb_controller' "$NAME,$ASSOC"
+    adopt "$ENV_ADDR.gitops.aws_eks_pod_identity_association.lb_controller" "$NAME,$ASSOC"
   fi
   adopt 'module.environment.aws_ssm_parameter.deployment["api_target_group_arn"]' "/axoview/$ENV_NAME/deployment/api_target_group_arn"
   adopt 'module.environment.aws_ssm_parameter.deployment["vpc_id"]' "/axoview/$ENV_NAME/deployment/vpc_id"
@@ -94,7 +95,7 @@ if ! grep -qxF "$OLD_TG" <<<"$STATE"; then
   exit 0
 fi
 
-if ! grep -qxF "$NEW_TG" <<<"$STATE"; then
+if ! state_has "$NEW_TG"; then
   # An earlier failed apply may have created it without recording it in state.
   # Its name is substr("axoview-<env>-api-pods", 0, 32); <env> is this stack's
   # directory (envs/dev, envs/prod).
@@ -114,8 +115,8 @@ if ! grep -qxF "$NEW_TG" <<<"$STATE"; then
   fi
 fi
 
-LISTENER_ARN="$(attr "$LISTENER" .arn)"
-NEW_TG_ARN="$(attr "$NEW_TG" .arn)"
+LISTENER_ARN="$(state_attr "$LISTENER" .arn)"
+NEW_TG_ARN="$(state_attr "$NEW_TG" .arn)"
 if [ -z "$LISTENER_ARN" ] || [ -z "$NEW_TG_ARN" ]; then
   echo "::error::Could not read the listener or the pod target group ARN from the state (listener '$LISTENER_ARN', target group '$NEW_TG_ARN')."
   exit 1

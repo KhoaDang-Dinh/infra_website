@@ -12,7 +12,7 @@
 #                   plan-only:      report only; the workflow does not apply
 #   ALLOW_REPLACE   addresses, separated by spaces, commas or newlines, exactly
 #                   as this script prints them (e.g.
-#                   module.environment.aws_lb_target_group.api_pods)
+#                   module.environment.module.edge.aws_lb_target_group.api_pods)
 #
 # Every delete and replace goes to the step summary, protected or not.
 set -euo pipefail

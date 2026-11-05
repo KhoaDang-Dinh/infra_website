@@ -1,3 +1,5 @@
+# Validation of each input lives in the module that uses it (modules/<function>).
+
 variable "project_name" {
   type    = string
   default = "axoview"
@@ -6,10 +8,6 @@ variable "project_name" {
 variable "environment" {
   type = string
 
-  validation {
-    condition     = contains(["dev", "prod"], var.environment)
-    error_message = "environment must be dev or prod."
-  }
 }
 
 variable "aws_region" {
@@ -33,19 +31,11 @@ variable "vpc_cidr" {
 variable "public_subnet_cidrs" {
   type = list(string)
 
-  validation {
-    condition     = length(var.public_subnet_cidrs) == 2
-    error_message = "Exactly two public subnet CIDRs are required."
-  }
 }
 
 variable "private_subnet_cidrs" {
   type = list(string)
 
-  validation {
-    condition     = length(var.private_subnet_cidrs) == 2
-    error_message = "Exactly two private subnet CIDRs are required."
-  }
 }
 
 variable "node_instance_types" {
@@ -107,10 +97,6 @@ variable "viewer_access_control" {
   type        = string
   default     = "NONE"
 
-  validation {
-    condition     = contains(["NONE", "ON", "OFF"], var.viewer_access_control)
-    error_message = "viewer_access_control must be NONE, ON or OFF."
-  }
 }
 
 variable "viewer_allowed_ipv4_cidrs" {
@@ -130,10 +116,6 @@ variable "api_canary_weight" {
   type        = number
   default     = 0
 
-  validation {
-    condition     = var.api_canary_weight >= 0 && var.api_canary_weight <= 100 && floor(var.api_canary_weight) == var.api_canary_weight
-    error_message = "api_canary_weight must be a whole number from 0 to 100."
-  }
 }
 
 variable "nat_gateway_per_az" {
@@ -159,10 +141,6 @@ variable "mobile_app_scheme" {
   type        = string
   default     = ""
 
-  validation {
-    condition     = var.mobile_app_scheme == "" || (can(regex("^[a-z][a-z0-9+.-]{1,31}$", var.mobile_app_scheme)) && !contains(["http", "https", "javascript", "data", "file"], var.mobile_app_scheme))
-    error_message = "mobile_app_scheme must be a lower-case URL scheme such as axoview, and not http(s), javascript, data or file."
-  }
 }
 
 variable "ai_nova_enabled" {
@@ -176,10 +154,6 @@ variable "ai_model_id" {
   type        = string
   default     = "apac.amazon.nova-lite-v1:0"
 
-  validation {
-    condition     = can(regex("^(?:(?:us|eu|apac|ca|jp|au)\\.)?amazon\\.nova-(?:micro|lite|pro)-v1:0$", var.ai_model_id))
-    error_message = "ai_model_id must be an Amazon Nova text model (amazon.nova-lite-v1:0) or its inference profile (apac.amazon.nova-lite-v1:0); the API accepts only these."
-  }
 }
 
 variable "application_log_retention_days" {
@@ -187,10 +161,6 @@ variable "application_log_retention_days" {
   type        = number
   default     = 30
 
-  validation {
-    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365], var.application_log_retention_days)
-    error_message = "application_log_retention_days must be one of 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365."
-  }
 }
 
 variable "platform_log_retention_days" {
@@ -198,10 +168,6 @@ variable "platform_log_retention_days" {
   type        = number
   default     = 7
 
-  validation {
-    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90], var.platform_log_retention_days)
-    error_message = "platform_log_retention_days must be one of 1, 3, 5, 7, 14, 30, 60, 90."
-  }
 }
 
 variable "synthetic_checks_enabled" {
@@ -245,8 +211,4 @@ variable "ai_embed_model_id" {
   type        = string
   default     = "cohere.embed-multilingual-v3"
 
-  validation {
-    condition     = contains(["cohere.embed-multilingual-v3", "cohere.embed-english-v3"], var.ai_embed_model_id)
-    error_message = "ai_embed_model_id must be cohere.embed-multilingual-v3 or cohere.embed-english-v3 (1024-dimension models the index is built for)."
-  }
 }

@@ -130,7 +130,7 @@ kubectl -n "$ARGOCD_NS" create job "$job" --from=cronjob/argocd-ecr-token >/dev/
 if ! kubectl -n "$ARGOCD_NS" wait --for=condition=complete "job/$job" --timeout=180s >/dev/null; then
   echo "::error::Could not mint the ECR token for Argo CD (job $job)."
   kubectl -n "$ARGOCD_NS" logs "job/$job" --all-containers --tail=30 || true
-  echo "::error::Check the Pod Identity association argocd/argocd-ecr-token (role axoview-${ENV_NAME}-argocd-ecr in modules/environment/gitops.tf)."
+  echo "::error::Check the Pod Identity association argocd/argocd-ecr-token (role axoview-${ENV_NAME}-argocd-ecr in modules/gitops/gitops.tf)."
   exit 1
 fi
 kubectl -n "$ARGOCD_NS" delete job "$job" --wait=false >/dev/null

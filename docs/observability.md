@@ -1,8 +1,8 @@
 # Observability and surviving an AZ failure
 
 What each environment does when one availability zone fails, how you find
-out, and where to look. Defined in `modules/environment/alarms.tf`,
-`network.tf`, `eks.tf` (dashboard) and `deploy/k8s/base/workload.yaml`.
+out, and where to look. Defined in `modules/observability/alarms.tf`,
+`modules/network`, `modules/observability/dashboard.tf` and `deploy/k8s/base/workload.yaml`.
 
 ## One AZ down: what keeps working
 
@@ -59,7 +59,7 @@ it, or nothing is delivered. A rebuilt environment sends a new one. Without
 The container alarms read Container Insights' per-workload container states
 (enhanced observability, the add-on's default); each description says where to
 look. The AI alarms read metric filters on the API's redacted `ai.request` log
-lines (`modules/environment/logging.tf`, namespace `Axoview/AI/<env>`). The site
+lines (`modules/observability/logging.tf`, namespace `Axoview/AI/<env>`). The site
 alarms live in us-east-1, where Route 53 publishes health check metrics, with
 their own SNS topic: **confirm the second subscription email** once.
 

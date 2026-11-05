@@ -71,7 +71,7 @@ Two Deployments (`axoview-api` and `axoview-api-canary`), each with its own
 Service and TargetGroupBinding, each bound to its own target group. The
 listener splits traffic by weight. This is what the `api_canary_image` and
 `api_canary_weight` inputs drive (see the runbook below); the listener in
-`modules/environment/edge.tf` is, in short:
+`modules/edge/edge.tf` is, in short:
 
 ```hcl
 variable "api_canary_weight" {
@@ -211,7 +211,7 @@ Four optional inputs on **Apply infrastructure**, for dev and prod alike:
 | `migration_mode` | `safe` (default) | The migration guard (`.github/scripts/plan-guard.sh`) fails the run before the apply when the plan deletes or replaces a protected resource: ALB, listener, target groups, CloudFront, Cognito pool and client, DynamoDB, S3 buckets, EKS cluster and node group, VPC, subnets. |
 | | `plan-only` | Plan, guard report and cost estimate only. Nothing is applied, the pre-apply migrations (which change AWS) are skipped, and the argocd job does not run. Use it before every risky prod change. |
 | | `allow-replace` | Like `safe`, but the addresses in `allow_replace` may be deleted or replaced. Any other protected one still fails the run. |
-| `allow_replace` | addresses, comma separated | Exactly as the guard prints them, e.g. `module.environment.aws_lb_target_group.api_pods`. An address the plan does not touch gets a warning. |
+| `allow_replace` | addresses, comma separated | Exactly as the guard prints them, e.g. `module.environment.module.edge.aws_lb_target_group.api_pods`. An address the plan does not touch gets a warning. |
 | `api_canary_image` | a backend tag (dev: `dev-<sha>` or `master-<sha>`) | Manual mode only: deploys one canary API pod with that image next to the stable pods. Only allowed with weight 0. Empty keeps the current canary. Refused in prod, whose canary follows the latest release (below). |
 | `api_canary_weight` | `keep` (default), 0, 5, 10, 25, 50, 100 | Percent of `/api` the ALB sends to the canary. Above 0 only when the canary target group has a healthy target. **Manual mode (dev):** `keep` means 0, which sends everything to stable and removes the canary, so any plain apply ends a canary. **Follow-latest (prod):** the weight is a stored setting; `keep` leaves it, a number changes it. |
 

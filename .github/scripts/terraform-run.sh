@@ -25,7 +25,7 @@ TEXT="$(sed -E 's/^(│|╷|╵) ?//' "$ERR_FILE" | grep -v '^[[:space:]]*$' | h
 
 HINT=""
 if grep -qiE 'UnsupportedAvailabilityZone|availability zone.*(not supported|does not support)|local zone|-[a-z]{3}-[0-9][a-z]' <<<"$TEXT" && grep -qi 'eks\|subnet\|zone' <<<"$TEXT"; then
-  HINT="A subnet or node group landed in a zone EKS does not support (a Local Zone or an excluded AZ). modules/environment now selects Availability Zones that need no opt-in, so Local Zones are skipped; run Destroy dev infrastructure, then Apply again so the subnets are recreated in supported zones."
+  HINT="A subnet or node group landed in a zone EKS does not support (a Local Zone or an excluded AZ). modules/network now selects Availability Zones that need no opt-in, so Local Zones are skipped; run Destroy dev infrastructure, then Apply again so the subnets are recreated in supported zones."
 elif grep -qi 'BucketNotEmpty' <<<"$TEXT"; then
   HINT="A bucket still has objects or versions. The destroy workflows empty the frontend bucket, and the data bucket only with allow_data_destroy=true."
 elif grep -q 'multiple Route ?53 Hosted Zones matched\|multiple Route 53 Hosted Zones matched' <<<"$TEXT"; then
@@ -43,7 +43,7 @@ elif grep -q 'no matching Route ?53 Hosted Zone\|no matching Route 53 Hosted Zon
 elif grep -q 'dev_allowed_ipv4_cidrs' <<<"$TEXT"; then
   HINT="DEV_ALLOWED_IPV4_CIDRS_JSON must be a JSON list of CIDRs, e.g. [\"203.0.113.10/32\"]."
 elif grep -qi 'AccessDenied\|not authorized to perform' <<<"$TEXT"; then
-  HINT="The role named above lacks that permission. Terraform role permissions live in bootstrap/artifacts (terraform_iam_management for IAM): add the action there and merge to dev. The next Apply infrastructure run from dev re-applies bootstrap with the EC2 instance profile (it needs the bootstrap policy attached)."
+  HINT="The role named above lacks that permission. Terraform role permissions live in envs/bootstrap/artifacts (terraform_iam_management for IAM): add the action there and merge to dev. The next Apply infrastructure run from dev re-applies bootstrap with the EC2 instance profile (it needs the bootstrap policy attached)."
 fi
 
 encode() { local s="$1"; s="${s//'%'/'%25'}"; s="${s//$'\r'/'%0D'}"; s="${s//$'\n'/'%0A'}"; printf '%s' "$s"; }

@@ -7,7 +7,7 @@
 #   API_CANARY_WEIGHT  0..100, percent of /api the ALB sends to the canary, or
 #                      "keep" (the default input): manual mode treats it as 0
 #
-# Follow-latest mode (the stack has /axoview/<env>/canary/weight, canary.tf):
+# Follow-latest mode (the stack has /axoview/<env>/canary/weight, modules/edge/canary_weight.tf):
 # the canary follows the newest master build by itself, so api_canary_image
 # is refused; the weight is a stored setting, written here (before the plan,
 # which reads it) only when a number is given. Raising it from 0 clears the
@@ -21,11 +21,13 @@
 #     the ALB never sends viewers to an empty group
 set -euo pipefail
 
+# shellcheck source=state-lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/state-lib.sh"
 : "${AWS_REGION:?AWS_REGION is required}"
 ENV_NAME="$(basename "$PWD")"
 WEIGHT="${API_CANARY_WEIGHT:-keep}"
 IMAGE="${API_CANARY_IMAGE:-}"
-CANARY_TG='module.environment.aws_lb_target_group.api_canary'
+CANARY_TG='module.environment.module.edge.aws_lb_target_group.api_canary'
 PARAM="/axoview/$ENV_NAME/canary"
 
 FOLLOW=false
@@ -92,8 +94,8 @@ if [ "$WEIGHT" -eq 0 ]; then
   exit 0
 fi
 
-TG_ARN="$(terraform show -json | jq -r --arg a "$CANARY_TG" \
-  '[.values.root_module.child_modules[]?.resources[]? | select(.address == $a) | .values.arn][0] // empty')"
+STATE="$(terraform state list 2>/dev/null || true)"
+TG_ARN="$(state_attr "$CANARY_TG" .arn)"
 if [ -z "$TG_ARN" ]; then
   echo "::error::There is no canary target group in the $ENV_NAME state yet. Run Apply infrastructure once with api_canary_image set and weight 0, then raise the weight."
   exit 1

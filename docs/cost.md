@@ -128,7 +128,7 @@ nodes, so it is not installed.
 ## Watching the bill
 
 Dev and prod share one AWS account and AWS bills per account, so these are account-wide and live in
-the **prod** stack (`cost_controls_enabled`, `modules/environment/cost.tf`). They email
+the **prod** stack (`cost_controls_enabled`, `modules/cost/cost.tf`). They email
 `ALERT_EMAIL`; without it nothing is created.
 
 | Control | Default | Emails at |
@@ -143,7 +143,7 @@ the **prod** stack (`cost_controls_enabled`, `modules/environment/cost.tf`). The
   subscription attaches to it instead of creating one.
 - API request quotas bound how many AI calls are made, not what they cost; the Bedrock budget is the
   money warning.
-- Docs search (`ai_docs_search_enabled`, `docs_search.tf`) adds an S3 Vectors index of about 52
+- Docs search (`ai_docs_search_enabled`, `modules/ai/docs_search.tf`) adds an S3 Vectors index of about 52
   vectors (cents a month) and one Cohere embedding call per search. The docs-index Job re-embeds
   only changed sections, so a release that leaves the manual alone costs nothing. Public MCP
   searches stop embedding after `AI_MCP_DAILY_VECTOR_LIMIT` per pod per day (default 2,000) and
@@ -152,7 +152,7 @@ the **prod** stack (`cost_controls_enabled`, `modules/environment/cost.tf`). The
 - To split dev from prod in Cost Explorer, activate the `Environment` tag as a cost allocation tag in
   Billing (every resource is tagged by the providers).
 - **Cost Explorer**: group by service. CloudWatch is the line most likely to drift; log retention
-  (`logging.tf`) now caps its storage part.
+  (`modules/cluster/logs.tf`) now caps its storage part.
 
 ## Sources
 

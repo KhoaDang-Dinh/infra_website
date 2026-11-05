@@ -3,8 +3,8 @@
 # runner's instance profile, never by an OIDC role (it creates those roles).
 #
 #   layer      code                 Terraform state (in your TF_CONFIG_S3_URI bucket)
-#   bootstrap  bootstrap/artifacts  <uri>/bootstrap/artifacts/terraform.tfstate
-#   global     global/dns           <uri>/bootstrap/global-dns/terraform.tfstate
+#   bootstrap  envs/bootstrap/artifacts  <uri>/bootstrap/artifacts/terraform.tfstate
+#   global     envs/global/dns           <uri>/bootstrap/global-dns/terraform.tfstate
 #
 #   foundation.sh apply     Apply infrastructure, before any OIDC role is assumed:
 #                           bootstrap, then global. Each layer is created the first
@@ -175,7 +175,7 @@ dev_first_gate() {
 }
 
 # ---------------------------------------------------------------------------
-# Layer 1: bootstrap (bootstrap/artifacts)
+# Layer 1: bootstrap (envs/bootstrap/artifacts)
 # ---------------------------------------------------------------------------
 bootstrap_inputs() {
   export TF_VAR_aws_region="$AWS_REGION"
@@ -201,7 +201,7 @@ bootstrap_inputs() {
 }
 
 bootstrap_init() {
-  cd "$ROOT/bootstrap/artifacts"
+  cd "$ROOT/envs/bootstrap/artifacts"
   # Generated here, not committed: running bootstrap by hand from a trusted
   # shell still works with local state.
   printf 'terraform {\n  backend "s3" {}\n}\n' > backend_s3.tf
@@ -214,7 +214,7 @@ BOOT_APPLIED=false
 bootstrap_apply() {
   local hash
   NEED=false; FIRST=false; BROKEN=false
-  hash="$(code_hash "$ROOT/bootstrap/artifacts" | sha256sum | cut -d' ' -f1)"
+  hash="$(code_hash "$ROOT/envs/bootstrap/artifacts" | sha256sum | cut -d' ' -f1)"
 
   if [ -n "$BOOT_URI" ]; then
     check_marker "Bootstrap" "$BOOT_MARKER_KEY" "$hash"
@@ -354,7 +354,7 @@ bootstrap_destroy() {
 }
 
 # ---------------------------------------------------------------------------
-# Layer 2: global (global/dns)
+# Layer 2: global (envs/global/dns)
 # ---------------------------------------------------------------------------
 # root_domain: <uri>/global.tfvars when it sets it, else the ROOT_DOMAIN
 # variable. Sets DOMAIN.
@@ -488,7 +488,7 @@ global_vars() {   # global_vars <domain> <existing zone id or empty>
 # run created the parameter but never saved state. Planning would then try to
 # create it again and fail with ParameterAlreadyExists, so import it first;
 # the plan that follows rewrites its value to the zone resolved above.
-# Runs in global/dns after tf_init and global_vars.
+# Runs in envs/global/dns after tf_init and global_vars.
 adopt_zone_id_parameter() {
   local name=/axoview/global/route53_zone_id address=aws_ssm_parameter.route53_zone_id err
   if terraform state list 2>/dev/null | grep -qxF "$address"; then
@@ -513,7 +513,7 @@ global_apply() {
   global_domain
   domain="$DOMAIN"
   # Inputs are part of the fingerprint: a new domain or zone override is a change.
-  hash="$( { code_hash "$ROOT/global/dns"; printf '\nroot_domain=%s\nroute53_zone_id=%s\n' "$domain" "${ROUTE53_ZONE_ID:-}"; } \
+  hash="$( { code_hash "$ROOT/envs/global/dns"; printf '\nroot_domain=%s\nroute53_zone_id=%s\n' "$domain" "${ROUTE53_ZONE_ID:-}"; } \
     | sha256sum | cut -d' ' -f1)"
 
   if [ -n "$BOOT_URI" ]; then
@@ -538,7 +538,7 @@ global_apply() {
   echo "Building global DNS for $domain with the EC2 instance profile; state in s3://$CFG_BUCKET/$GLOBAL_STATE_KEY."
   migrate_global_state
 
-  cd "$ROOT/global/dns"
+  cd "$ROOT/envs/global/dns"
   tf_init "$GLOBAL_STATE_KEY"
   resolve_zone "$domain"
   global_vars "$domain" "$EXISTING_ZONE_ID"
@@ -575,7 +575,7 @@ global_destroy() {
     return 0
   fi
 
-  cd "$ROOT/global/dns"
+  cd "$ROOT/envs/global/dns"
   tf_init "$GLOBAL_STATE_KEY"
 
   # Plan with the inputs the last build recorded.
@@ -608,7 +608,7 @@ global_destroy() {
     # postcondition block.
     sed -i 's/prevent_destroy *= *true/prevent_destroy = false/' main.tf
     if grep -q 'prevent_destroy *= *true' main.tf; then
-      echo "::error::Could not lift prevent_destroy in global/dns/main.tf."
+      echo "::error::Could not lift prevent_destroy in envs/global/dns/main.tf."
       exit 1
     fi
     echo "Hosted zone $managed will be deleted."

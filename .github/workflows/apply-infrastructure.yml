@@ -72,18 +72,18 @@ jobs:
       API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
       API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || 'keep' }}
       # Manual mode (dev): keep means 0. Follow-latest (prod) ignores this and
-      # reads the stored weight (modules/environment/canary.tf).
+      # reads the stored weight (modules/edge/canary_weight.tf).
       TF_VAR_api_canary_weight: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
-      # Optional: where the CloudWatch alarms email (modules/environment/alarms.tf).
+      # Optional: where the CloudWatch alarms email (modules/observability/alarms.tf).
       TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
       # Optional (prod): reuse the account's existing cost anomaly monitor
-      # (modules/environment/cost.tf); empty creates one.
+      # (modules/cost/cost.tf); empty creates one.
       TF_VAR_cost_anomaly_monitor_arn: ${{ vars.COST_ANOMALY_MONITOR_ARN }}
-      # Optional: Axoview AI chat with Bedrock Nova (modules/environment/ai.tf), per
+      # Optional: Axoview AI chat with Bedrock Nova (modules/ai/ai.tf), per
       # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is true.
       TF_VAR_ai_nova_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_NOVA_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_NOVA_ENABLED) || 'false' }}
       # Optional: the user manual as an S3 Vectors index for the assistant and MCP
-      # (modules/environment/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is true.
+      # (modules/ai/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is true.
       TF_VAR_ai_docs_search_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_DOCS_SEARCH_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_DOCS_SEARCH_ENABLED) || 'false' }}
       # Optional (free key from infracost.io): prices the plan. Without it the
       # cost step is skipped.

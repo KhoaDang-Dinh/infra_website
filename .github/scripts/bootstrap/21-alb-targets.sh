@@ -3,7 +3,7 @@
 # inputs, helpers and `set -euo pipefail`; not runnable on its own.
 
 # --- 2b. ALB targets: AWS Load Balancer Controller + TargetGroupBinding -------
-# The ALB (Terraform, edge.tf) sends each request to the API pod with the fewest
+# The ALB (Terraform, modules/edge/edge.tf) sends each request to the API pod with the fewest
 # requests in flight; this keeps the pod IPs registered in its target group.
 # Only TargetGroupBinding is used: no IngressClass, no Service webhook, no
 # backend security group, and IAM allows only (de)registering targets.

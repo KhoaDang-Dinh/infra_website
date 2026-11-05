@@ -8,7 +8,7 @@
 # "Invalid for_each argument" that terraform import CLI hit during early boot.
 #
 # An empty set means a fresh environment: Terraform creates the groups itself
-# before the CloudWatch add-on (modules/environment/eks.tf depends_on).
+# before the CloudWatch add-on (modules/cluster/eks.tf depends_on).
 variable "existing_container_insights_log_groups" {
   description = "Existing CloudWatch Container Insights groups discovered by CI to import during plan/apply. Never edit manually."
   type        = set(string)
@@ -25,6 +25,6 @@ variable "existing_container_insights_log_groups" {
 
 import {
   for_each = var.existing_container_insights_log_groups
-  to       = module.environment.aws_cloudwatch_log_group.container_insights[each.key]
+  to       = module.environment.module.cluster.aws_cloudwatch_log_group.container_insights[each.key]
   id       = "/aws/containerinsights/axoview-dev/${each.value}"
 }

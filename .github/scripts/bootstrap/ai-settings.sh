@@ -65,7 +65,7 @@ resolve_ai_settings() {
   esac
 
   # Live answers from Bedrock Nova need the model and the guardrail, which
-  # exist only when Terraform's ai_nova_enabled is on (modules/environment/ai.tf,
+  # exist only when Terraform's ai_nova_enabled is on (modules/ai/ai.tf,
   # loaded from SSM). Without them the API reports liveChat false and the
   # assistant keeps its mock preview.
   local live=false
@@ -85,7 +85,7 @@ resolve_ai_settings() {
     --from-literal=AI_RAG_ENABLED=false
     --from-literal=AI_AGENT_WRITE_ENABLED=false
   )
-  # The manual's vector index (docs_search.tf): used by the assistant and MCP
+  # The manual's vector index (modules/ai/docs_search.tf): used by the assistant and MCP
   # search, and by the docs-index Job that fills it.
   local docs_search=keyword
   if [ -n "${AI_DOCS_VECTOR_BUCKET:-}" ] && [ -n "${AI_DOCS_VECTOR_INDEX:-}" ]; then

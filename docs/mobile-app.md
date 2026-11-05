@@ -26,7 +26,7 @@ Expo). How the app signs in and calls the API is in the Axoview repository,
 - **Separate schemes** for dev and prod, so a dev build and the store build can
   be installed side by side without catching each other's sign-ins.
 
-Defined in `modules/environment/cognito.tf` (`mobile_app_scheme`, set in
+Defined in `modules/identity/cognito.tf` (`mobile_app_scheme`, set in
 `envs/<env>/main.tf`). The client ID and redirect reach the API through SSM
 (`/axoview/<env>/deployment/cognito_mobile_*`) and `argocd-bootstrap.sh`. They
 are also published in `GET /api/config` (`cognito.mobile`), so the app only

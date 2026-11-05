@@ -63,14 +63,25 @@ A release is built once, by hand, in the Axoview repository (**Push images to EC
 ## Repository layout
 
 ```text
-bootstrap/artifacts/   one-time OIDC, state bucket, artifact bucket, ECR, deploy roles
-global/dns/            Route 53 hosted zone
-modules/environment/   reusable complete environment
-envs/dev/              dev stack
-envs/prod/             prod stack
+envs/                  one Terraform root per stack, each with its own state
+  bootstrap/state/       Terraform state bucket (applied once, by hand)
+  bootstrap/artifacts/   OIDC, artifact bucket, ECR, deploy roles
+  global/dns/            Route 53 hosted zone
+  dev/  prod/            the environments: settings only, both call modules/environment
+modules/               shared Terraform, one module per function
+  environment/           composes one environment from the modules below
+  network/               VPC, subnets, NAT, gateway endpoints
+  cluster/               EKS, nodes, add-ons, Container Insights log groups
+  data/                  frontend and data buckets, app table, API pod role
+  edge/                  ALB, CloudFront, WAF, certificates, DNS, canary weight, traffic logs
+  gitops/                Pod Identity roles of the in-cluster GitOps workloads
+  identity/              Cognito, Google sign-in
+  ai/                    Bedrock guardrail and grants, docs search vectors
+  observability/         alarms, dashboard, metric filters, synthetic checks, canary abort
+  cost/                  budgets, cost anomaly alerts
 deploy/k8s/            Argo CD-synced workload: base/, overlays/<env>/ (release pin), argocd/ (Helm values)
-k8s/                   older hardened runtime template, not deployed (see docs/gitops.md)
 .github/workflows/     validate, publish, apply, promote
+.github/scripts/       the workflows' scripts, by function (terraform/, deploy/, release/, tools/)
 docs/                  operating documentation
 ```
 

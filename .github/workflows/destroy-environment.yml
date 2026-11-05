@@ -10,7 +10,7 @@ name: Destroy environment
 # else GitHub variables.
 #
 # Preserved on purpose:
-#   - global Route 53 zone (global/dns has prevent_destroy; deleting it would
+#   - global Route 53 zone (envs/global/dns has prevent_destroy; deleting it would
 #     change the nameservers set at the registrar)
 #   - bootstrap: Terraform state bucket, artifact bucket, ECR images, OIDC/IAM
 #
@@ -267,19 +267,20 @@ jobs:
           # Read names from the state, not from outputs: after a failed apply
           # the outputs can be empty, and a resource that was never created has
           # no name at all. Empty names are skipped by the steps below.
+          # A state not applied since the module split still has the old
+          # addresses; state_attr finds either (.github/scripts/state-lib.sh).
+          . "$GITHUB_WORKSPACE/.github/scripts/state-lib.sh"
+          STATE="$(terraform state list)"
           STATE_JSON="$(terraform show -json)"
-          name_of() {
-            jq -r --arg a "$1" --arg k "$2" \
-              '[.. | objects | select(.address? == $a) | .values[$k]] | first // empty' <<<"$STATE_JSON"
-          }
+          M=module.environment.module
           {
             echo "empty=false"
-            echo "frontend_bucket=$(name_of module.environment.aws_s3_bucket.frontend bucket)"
-            echo "data_bucket=$(name_of module.environment.aws_s3_bucket.data bucket)"
-            echo "dynamodb_table=$(name_of module.environment.aws_dynamodb_table.app name)"
-            echo "eks_cluster=$(name_of module.environment.aws_eks_cluster.this name)"
-            echo "vpc_id=$(name_of module.environment.aws_vpc.this id)"
-            echo "alb_arn=$(name_of module.environment.aws_lb.api arn)"
+            echo "frontend_bucket=$(state_attr $M.data.aws_s3_bucket.frontend .bucket)"
+            echo "data_bucket=$(state_attr $M.data.aws_s3_bucket.data .bucket)"
+            echo "dynamodb_table=$(state_attr $M.data.aws_dynamodb_table.app .name)"
+            echo "eks_cluster=$(state_attr $M.cluster.aws_eks_cluster.this .name)"
+            echo "vpc_id=$(state_attr $M.network.aws_vpc.this .id)"
+            echo "alb_arn=$(state_attr $M.edge.aws_lb.api .arn)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Guard application data
