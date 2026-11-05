@@ -312,6 +312,14 @@ jobs:
         working-directory: ${{ steps.stack.outputs.dir }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/adopt-existing.sh"
 
+      # Existing Container Insights log groups may have been created by the
+      # CloudWatch add-on or preserved across a prior destroy. Detect exact
+      # names BEFORE the plan so Terraform import blocks can adopt them in the
+      # normal graph (even in plan-only mode). AWS lookup failures stop the run.
+      - name: Discover existing Container Insights log groups
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/discover-existing-log-groups.sh"
+
       # Ordering fixes Terraform cannot express (e.g. move the ALB listener to
       # the pod target group before the old group is deleted). No-op when done.
       # They change AWS, so plan-only skips them.
