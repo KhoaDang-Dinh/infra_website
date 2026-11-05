@@ -21,8 +21,8 @@
 #     the ALB never sends viewers to an empty group
 set -euo pipefail
 
-# shellcheck source=state-lib.sh
-. "$(cd "$(dirname "$0")" && pwd)/state-lib.sh"
+# shellcheck source=../terraform/state-lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/../terraform/state-lib.sh"
 : "${AWS_REGION:?AWS_REGION is required}"
 ENV_NAME="$(basename "$PWD")"
 WEIGHT="${API_CANARY_WEIGHT:-keep}"

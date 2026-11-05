@@ -180,18 +180,18 @@ jobs:
       - uses: actions/checkout@v4
 
       # Only dev, fix/*, hotfix/* and promote/prod-* may reach prod
-      # (.github/scripts/check-main-source.sh). GitHub cannot require the pull
+      # (.github/scripts/release/check-main-source.sh). GitHub cannot require the pull
       # request check on this plan, so prod deploys enforce it here.
       - name: Check main came from an allowed branch
         if: inputs.target == 'prod'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/check-main-source.sh commit "$GITHUB_SHA"
+        run: bash .github/scripts/release/check-main-source.sh commit "$GITHUB_SHA"
 
       - name: Ensure official AWS CLI v2
         shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
+        run: bash .github/scripts/tools/ensure-awscli-v2.sh
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -207,7 +207,7 @@ jobs:
           # (Google sign-in); when unset, whatever is stored there is kept.
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        run: bash .github/scripts/foundation.sh apply
+        run: bash .github/scripts/terraform/foundation.sh apply
 
       - name: Discover bootstrap contract from SSM
         id: stack
@@ -310,7 +310,7 @@ jobs:
       # instead of failing to create them. A no-op once they are in state.
       - name: Adopt existing resources into state
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/adopt-existing.sh"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/adopt-existing.sh"
 
       # Existing Container Insights log groups may have been created by the
       # CloudWatch add-on or preserved across a prior destroy. Detect exact
@@ -318,7 +318,7 @@ jobs:
       # normal graph (even in plan-only mode). AWS lookup failures stop the run.
       - name: Discover existing Container Insights log groups
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/discover-existing-log-groups.sh"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/discover-existing-log-groups.sh"
 
       # Ordering fixes Terraform cannot express (e.g. move the ALB listener to
       # the pod target group before the old group is deleted). No-op when done.
@@ -326,24 +326,24 @@ jobs:
       - name: Pre-apply migrations
         if: env.MIGRATION_MODE != 'plan-only'
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/pre-apply-migrations.sh"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/pre-apply-migrations.sh"
 
       # A new canary image only at weight 0; weight above 0 only with a healthy
       # canary in the ALB (docs/breaking-changes.md).
       - name: Check canary inputs
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/canary-precheck.sh"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/release/canary-precheck.sh"
 
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -out=tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform/terraform-run.sh" plan -out=tfplan
 
       # Refuses deletes and replacements of protected resources unless
       # migration_mode allows them; reports them in plan-only.
       - name: Migration guard
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/plan-guard.sh" tfplan
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/plan-guard.sh" tfplan
 
       - name: Set up Infracost
         if: env.INFRACOST_API_KEY != ''
@@ -357,14 +357,14 @@ jobs:
         if: env.INFRACOST_API_KEY != ''
         continue-on-error: true
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/plan-cost.sh" tfplan
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/plan-cost.sh" tfplan
 
       - name: Terraform apply
         id: apply
         if: env.MIGRATION_MODE != 'plan-only'
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform/terraform-run.sh" apply -auto-approve tfplan
           echo "applied=true" >> "$GITHUB_OUTPUT"
 
       # The bundle Argo CD deploys (deploy/k8s for this target, OCI in ECR), so
@@ -374,7 +374,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-        run: bash .github/scripts/publish-deploy-bundle.sh "$TARGET"
+        run: bash .github/scripts/deploy/publish-deploy-bundle.sh "$TARGET"
 
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
@@ -458,7 +458,7 @@ jobs:
           API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
         # No keys: Argo CD pulls its bundle from ECR with a token minted in the
         # cluster through Pod Identity, and Image Updater writes to Argo CD.
-        run: .github/scripts/argocd-bootstrap.sh
+        run: .github/scripts/deploy/argocd-bootstrap.sh
 
       - name: Show Argo CD state and container inventory
         if: ${{ always() }}

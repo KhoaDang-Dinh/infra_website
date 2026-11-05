@@ -35,8 +35,8 @@ if [ "${1:-}" = --release ]; then
     fi
   done
   sha="${release#master-}"
-  "$ROOT/.github/scripts/write-overlay.sh" prod "$registry/$ECR_REPOSITORY" "$release" "$registry/$ECR_FRONTEND_REPOSITORY" "$release" >&2
-  "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/overlays/prod" >&2
+  "$ROOT/.github/scripts/deploy/write-overlay.sh" prod "$registry/$ECR_REPOSITORY" "$release" "$registry/$ECR_FRONTEND_REPOSITORY" "$release" >&2
+  "$ROOT/.github/scripts/deploy/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/overlays/prod" >&2
   changed=true
   git -C "$ROOT" diff --quiet -- deploy/k8s/overlays/prod && changed=false
   { echo "sha=$sha"; echo "changed=$changed"; } >> "${GITHUB_OUTPUT:-/dev/null}"
@@ -95,8 +95,8 @@ if [[ ! "$api_tag" =~ ^master-[0-9a-f]{40}$ ]] || [ "$api_tag" != "$frontend_tag
 fi
 sha="${api_tag#master-}"
 
-"$ROOT/.github/scripts/write-overlay.sh" prod "$api_repo" "$api_tag" "$frontend_repo" "$frontend_tag" >&2
-"$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/overlays/prod" >&2
+"$ROOT/.github/scripts/deploy/write-overlay.sh" prod "$api_repo" "$api_tag" "$frontend_repo" "$frontend_tag" >&2
+"$ROOT/.github/scripts/deploy/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/overlays/prod" >&2
 
 changed=true
 git -C "$ROOT" diff --quiet -- deploy/k8s/overlays/prod && changed=false

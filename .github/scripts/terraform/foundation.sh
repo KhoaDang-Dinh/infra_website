@@ -37,7 +37,7 @@ case "$CMD" in
 esac
 
 ROOT="$PWD"
-TF_RUN="$ROOT/.github/scripts/terraform-run.sh"
+TF_RUN="$ROOT/.github/scripts/terraform/terraform-run.sh"
 GH_ENV="${GITHUB_ENV:-/dev/null}"
 BRANCH="${GITHUB_REF_NAME:-}"
 

@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# A stage of .github/scripts/argocd-bootstrap.sh, which sources it with its
+# A stage of .github/scripts/deploy/argocd-bootstrap.sh, which sources it with its
 # inputs, helpers and `set -euo pipefail`; not runnable on its own.
 
 # --- 6. Application -----------------------------------------------------------
-if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/$OVERLAY" >/dev/null 2>&1; then
+if [ "$ENV_NAME" = prod ] && ! "$ROOT/.github/scripts/deploy/check-k8s-manifests.sh" --require-master "$ROOT/deploy/k8s/$OVERLAY" >/dev/null 2>&1; then
   echo "::notice::deploy/k8s/$OVERLAY is not pinned to a master release yet; the prod Application is created by the first Apply after a Promote dev to prod PR is merged."
   exit 0
 fi

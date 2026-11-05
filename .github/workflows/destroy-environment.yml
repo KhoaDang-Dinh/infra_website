@@ -157,7 +157,7 @@ jobs:
 
       - name: Ensure official AWS CLI v2
         shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
+        run: bash .github/scripts/tools/ensure-awscli-v2.sh
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -268,8 +268,8 @@ jobs:
           # the outputs can be empty, and a resource that was never created has
           # no name at all. Empty names are skipped by the steps below.
           # A state not applied since the module split still has the old
-          # addresses; state_attr finds either (.github/scripts/state-lib.sh).
-          . "$GITHUB_WORKSPACE/.github/scripts/state-lib.sh"
+          # addresses; state_attr finds either (.github/scripts/terraform/state-lib.sh).
+          . "$GITHUB_WORKSPACE/.github/scripts/terraform/state-lib.sh"
           STATE="$(terraform state list)"
           STATE_JSON="$(terraform show -json)"
           M=module.environment.module
@@ -331,7 +331,7 @@ jobs:
         if: ${{ steps.resources.outputs.empty != 'true' }}
         shell: bash
         run: |
-          bash .github/scripts/check-cluster-leftovers.sh \
+          bash .github/scripts/terraform/check-cluster-leftovers.sh \
             "${{ steps.resources.outputs.eks_cluster }}" "${{ steps.resources.outputs.vpc_id }}"
 
       - name: Terraform destroy plan
@@ -357,7 +357,7 @@ jobs:
           fi
           echo "infra=true" >> "$GITHUB_OUTPUT"
 
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -destroy -out=destroy.tfplan "${TARGETS[@]}"
+          "$GITHUB_WORKSPACE/.github/scripts/terraform/terraform-run.sh" plan -destroy -out=destroy.tfplan "${TARGETS[@]}"
           terraform show -json destroy.tfplan > destroy-plan.json
 
           ROLE_DELETES="$(jq '[.resource_changes[]? | select(.type == "aws_iam_role"
@@ -471,14 +471,14 @@ jobs:
         if: ${{ steps.resources.outputs.empty != 'true' && steps.plan.outputs.infra == 'true' }}
         working-directory: envs/${{ inputs.target }}
         run: |
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve destroy.tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform/terraform-run.sh" apply -auto-approve destroy.tfplan
 
       # Runs with the EC2 instance profile (the script drops the OIDC session
       # for its AWS calls). Only roles named axoview-<target>-* in this state.
       - name: Delete IAM roles with the runner role
         if: ${{ steps.resources.outputs.empty != 'true' }}
         working-directory: envs/${{ inputs.target }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/delete-env-roles.sh" "$TARGET"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/delete-env-roles.sh" "$TARGET"
 
       - name: Verify ${{ inputs.target }} state is empty
         working-directory: envs/${{ inputs.target }}

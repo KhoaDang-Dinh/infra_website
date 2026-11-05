@@ -3,7 +3,7 @@
 # Turned on by the shared Secrets Manager secret axoview/google-oauth,
 #   {"client_id": "....apps.googleusercontent.com", "client_secret": "GOCSPX-..."}
 # which Apply infrastructure writes from the GitHub secrets GOOGLE_OAUTH_CLIENT_ID
-# and GOOGLE_OAUTH_CLIENT_SECRET (.github/scripts/foundation.sh) before any
+# and GOOGLE_OAUTH_CLIENT_SECRET (.github/scripts/terraform/foundation.sh) before any
 # environment is planned. One Google Cloud OAuth client ("Web application")
 # serves dev and prod: it lists each environment's google_redirect_uri output
 # (https://<cognito domain>/oauth2/idpresponse). Without the secret, the plan

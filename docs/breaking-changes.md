@@ -208,7 +208,7 @@ Four optional inputs on **Apply infrastructure**, for dev and prod alike:
 
 | Input | Values | What it does |
 |---|---|---|
-| `migration_mode` | `safe` (default) | The migration guard (`.github/scripts/plan-guard.sh`) fails the run before the apply when the plan deletes or replaces a protected resource: ALB, listener, target groups, CloudFront, Cognito pool and client, DynamoDB, S3 buckets, EKS cluster and node group, VPC, subnets. |
+| `migration_mode` | `safe` (default) | The migration guard (`.github/scripts/terraform/plan-guard.sh`) fails the run before the apply when the plan deletes or replaces a protected resource: ALB, listener, target groups, CloudFront, Cognito pool and client, DynamoDB, S3 buckets, EKS cluster and node group, VPC, subnets. |
 | | `plan-only` | Plan, guard report and cost estimate only. Nothing is applied, the pre-apply migrations (which change AWS) are skipped, and the argocd job does not run. Use it before every risky prod change. |
 | | `allow-replace` | Like `safe`, but the addresses in `allow_replace` may be deleted or replaced. Any other protected one still fails the run. |
 | `allow_replace` | addresses, comma separated | Exactly as the guard prints them, e.g. `module.environment.module.edge.aws_lb_target_group.api_pods`. An address the plan does not touch gets a warning. |

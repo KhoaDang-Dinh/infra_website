@@ -691,7 +691,7 @@ data "aws_iam_policy_document" "runner_discovery" {
 
   # The Google sign-in client: Apply infrastructure copies the GitHub secrets
   # into it, Destroy shared infrastructure deletes it only when asked
-  # (.github/scripts/foundation.sh). This one secret only.
+  # (.github/scripts/terraform/foundation.sh). This one secret only.
   statement {
     sid    = "ManageGoogleOAuthSecret"
     effect = "Allow"

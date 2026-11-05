@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# A stage of .github/scripts/argocd-bootstrap.sh, which sources it with its
+# A stage of .github/scripts/deploy/argocd-bootstrap.sh, which sources it with its
 # inputs, helpers and `set -euo pipefail`; not runnable on its own.
 
 # --- 2c. API canary (docs/breaking-changes.md) ---------------------------------
@@ -24,8 +24,8 @@ CANARY_TAG="${API_CANARY_IMAGE:-}"
 CANARY_FAILED=false
 CANARY_FOLLOW="${CANARY_FOLLOW_LATEST:-false}"
 canary_exists() { kubectl -n "$APP_NS" get deployment "$CANARY" >/dev/null 2>&1; }
-# shellcheck source=canary-lib.sh
-. "$ROOT/.github/scripts/canary-lib.sh"
+# shellcheck source=../../release/canary-lib.sh
+. "$ROOT/.github/scripts/release/canary-lib.sh"
 
 if [ "$CANARY_FOLLOW" = true ]; then
   CANARY_TAG="$(canary_current_tag)"

@@ -30,10 +30,10 @@ run_case() {   # run_case <case dir> <work dir>: the stages' output on stdout
     export T PATH="$HERE/bin:$PATH"
     eval "$(grep -E '^[A-Z_]+=[A-Za-z0-9_]*$' "$dir/case")"   # ENV_NAME, PINNED, ARGO_WAIT_SECONDS
     # The prod pin check (check-k8s-manifests.sh --require-master).
-    ROOT="$T/root"; mkdir -p "$ROOT/.github/scripts"
+    ROOT="$T/root"; mkdir -p "$ROOT/.github/scripts/deploy"
     printf '#!/bin/sh\nexit %s\n' "$([ "${PINNED:-true}" = true ] && echo 0 || echo 1)" \
-      > "$ROOT/.github/scripts/check-k8s-manifests.sh"
-    chmod +x "$ROOT/.github/scripts/check-k8s-manifests.sh"
+      > "$ROOT/.github/scripts/deploy/check-k8s-manifests.sh"
+    chmod +x "$ROOT/.github/scripts/deploy/check-k8s-manifests.sh"
     export ENV_NAME ARGOCD_NS=argocd APP_NS=axoview AWS_REGION=ap-southeast-1
     ECR_REPOSITORY=axoview-backend ECR_FRONTEND_REPOSITORY=axoview-frontend
     REGISTRY=123.dkr.ecr.ap-southeast-1.amazonaws.com BUNDLE_URL=oci://x/axoview-deploy

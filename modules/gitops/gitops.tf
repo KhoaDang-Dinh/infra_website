@@ -1,6 +1,6 @@
 # AWS access for the GitOps workloads in this environment's cluster. All
 # use EKS Pod Identity (no static keys); the Kubernetes side is installed by
-# .github/scripts/argocd-bootstrap.sh after Apply infrastructure.
+# .github/scripts/deploy/argocd-bootstrap.sh after Apply infrastructure.
 #
 #   argocd/argocd-ecr-token              mints the 12-hour ECR token Argo CD uses
 #                                        to pull its deploy bundle (no stored key)

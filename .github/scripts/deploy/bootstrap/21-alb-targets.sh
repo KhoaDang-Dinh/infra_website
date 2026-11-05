@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# A stage of .github/scripts/argocd-bootstrap.sh, which sources it with its
+# A stage of .github/scripts/deploy/argocd-bootstrap.sh, which sources it with its
 # inputs, helpers and `set -euo pipefail`; not runnable on its own.
 
 # --- 2b. ALB targets: AWS Load Balancer Controller + TargetGroupBinding -------

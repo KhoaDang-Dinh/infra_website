@@ -36,7 +36,7 @@ Terraform state and completion marker there, and the bucket can also hold your t
 ## 2. Foundation: bootstrap and global DNS
 
 You do not run these by hand. Every **Apply infrastructure** run starts with the step
-**Build foundation (bootstrap, global DNS)**, which runs `.github/scripts/foundation.sh apply`
+**Build foundation (bootstrap, global DNS)**, which runs `.github/scripts/terraform/foundation.sh apply`
 as the EC2 instance profile, before any OIDC role is assumed. It builds two layers, in order:
 
 | Layer | Code | State (in your `TF_CONFIG_S3_URI` bucket) | Marker |
@@ -150,7 +150,7 @@ policies must match what dev ran, or prod runs repeat problems dev already fixed
 
 Only these branches may be merged into `main`: `dev`, `fix/*` and `hotfix/*` (fixes
 that cannot wait), and `promote/prod-*` (promotion PRs). Features go to `dev` first.
-`.github/scripts/check-main-source.sh` enforces it twice:
+`.github/scripts/release/check-main-source.sh` enforces it twice:
 
 - **Main merge guard** fails on a pull request into `main` from any other branch.
   GitHub cannot make that check required on a free private repository, so it warns

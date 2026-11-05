@@ -3,7 +3,7 @@
 # import blocks. Run without AWS credentials or a cluster.
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/envs/dev" "$tmp/envs/prod"
@@ -33,7 +33,7 @@ esac
 AWS
 chmod +x "$tmp/bin/aws"
 export PATH="$tmp/bin:$PATH" AWS_REGION=ap-southeast-1 GITHUB_ENV="$tmp/results"
-script="$repo_root/.github/scripts/discover-existing-log-groups.sh"
+script="$repo_root/.github/scripts/terraform/discover-existing-log-groups.sh"
 
 run_case() {
   local name="$1" dir="$2" mode="$3" expected="$4"

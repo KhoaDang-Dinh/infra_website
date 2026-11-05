@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The AI assistant's runtime settings (docs/ai/README.md), sourced by
-# argocd-bootstrap.sh and by .github/scripts/tests/ai-settings/run.sh. Defines
+# argocd-bootstrap.sh and by .github/scripts/deploy/tests/ai-settings/run.sh. Defines
 # resolve_ai_settings only; it changes nothing until called.
 #
 # Inputs (environment): ENV_NAME, ACCOUNTS (on/off, already normalised),

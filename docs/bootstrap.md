@@ -146,7 +146,7 @@ The self-hosted runner must be online before running the AWS workflows.
 Remote state uses the S3 backend with `use_lockfile=true`; DynamoDB state locking is not used.
 
 Bootstrap is layer 1 of the shared foundation; global DNS (`envs/global/dns`) is layer 2 and is
-built and torn down the same way, by the same identity. `.github/scripts/foundation.sh`
+built and torn down the same way, by the same identity. `.github/scripts/terraform/foundation.sh`
 runs `apply` in **Apply infrastructure** (bootstrap, then global DNS) and `destroy` in
 **Destroy shared infrastructure** (global DNS, then bootstrap), with the same state
 locations, backends and inputs. See runbook sections 2 and 10.
