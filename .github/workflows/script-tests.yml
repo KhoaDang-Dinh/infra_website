@@ -50,6 +50,9 @@ jobs:
       - name: AI settings tests
         run: .github/scripts/tests/ai-settings/run.sh
 
+      - name: Existing CloudWatch log-group discovery tests
+        run: bash .github/scripts/tests/log-group-imports/run.sh
+
       - name: Canary-abort Lambda tests
         working-directory: modules/environment/lambda
         run: python3 -m unittest -v test_canary_abort
