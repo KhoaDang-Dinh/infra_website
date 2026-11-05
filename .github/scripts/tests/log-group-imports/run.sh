@@ -53,7 +53,13 @@ run_case "fresh environment" dev none '[]'
 run_case "partial existing" dev application-only '["application"]'
 run_case "all existing" dev all '["application","dataplane","host","performance"]'
 run_case "prod naming" prod application-only '["application"]'
-run_case "prefix collision is not an exact match" dev prefix-collision '[]'
+: > "$GITHUB_ENV"
+if (cd "$tmp/envs/dev" && AWS_TEST_MODE=prefix-collision bash "$script") > "$tmp/log" 2>&1; then
+  echo "FAIL unexpected prefix match must stop workflow"; exit 1
+fi
+[[ ! -s "$GITHUB_ENV" ]] || { echo "FAIL prefix collision wrote misleading Terraform variables"; exit 1; }
+grep -q '::error::Unexpected DescribeLogGroups result' "$tmp/log"
+echo "ok unexpected prefix match fails closed"
 
 : > "$GITHUB_ENV"
 if (cd "$tmp/envs/dev" && AWS_TEST_MODE=error bash "$script") > "$tmp/log" 2>&1; then
