@@ -2,7 +2,7 @@
 # The amazon-cloudwatch-observability add-on (eks.tf) writes to these groups and
 # used to create them itself, with no retention, so logs were kept (and billed)
 # forever. Terraform now owns them: a new environment creates them before the
-# add-on, and an existing one adopts them (.github/scripts/terraform/discover-existing-log-groups.sh).
+# add-on, and an existing one is reused (.github/scripts/terraform/adopt-existing.sh).
 # skip_destroy keeps them, and their logs, when an environment is destroyed;
 # the next apply adopts them again.
 

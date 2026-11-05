@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Stub AWS CLI answering from $EXISTING (one "<kind> <name> [details]" per line).
+set -euo pipefail
+echo "aws $*" >>"$CALLS"
+[ "${AWS_FAIL:-}" = 1 ] && { echo "An error occurred (AccessDenied) when calling the operation" >&2; exit 254; }
+args=("$@")
+arg() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = "$1" ] && { echo "${args[$((i + 1))]}"; return; }; done; }
+has() { grep -qxF -- "$1" "$EXISTING"; }
+line() { { grep -E "^$1( |$)" "$EXISTING" || true; } | head -1; }
+while [ "${1:-}" = --region ]; do shift 2; done
+case "$1 $2" in
+  "sts get-caller-identity") echo 123456789012 ;;
+  "logs describe-log-groups")
+    n="$(arg --log-group-name-prefix)"; if has "loggroup $n"; then echo "$n"; else echo None; fi ;;
+  "ssm get-parameter")
+    has "ssm $(arg --name)" && echo '{}' || { echo "An error occurred (ParameterNotFound)" >&2; exit 254; } ;;
+  "eks describe-cluster")
+    has "cluster $(arg --name)" && echo '{}' || { echo "An error occurred (ResourceNotFoundException)" >&2; exit 254; } ;;
+  "eks describe-addon")
+    has "addon $(arg --cluster-name) $(arg --addon-name)" && echo '{}' || { echo "An error occurred (ResourceNotFoundException)" >&2; exit 254; } ;;
+  "s3api head-bucket")
+    b="$(arg --bucket)"
+    if has "bucket $b"; then exit 0
+    elif has "bucket403 $b"; then echo "An error occurred (403) when calling the HeadBucket operation: Forbidden" >&2; exit 254
+    else echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; fi ;;
+  "iam get-role")
+    [ -n "$(line "role $(arg --role-name)")" ] && echo '{}' || { echo "An error occurred (NoSuchEntity)" >&2; exit 254; } ;;
+  "iam list-role-policies"|"iam list-attached-role-policies")
+    l="$(line "role $(arg --role-name)")"
+    key=inline; [ "$2" = list-attached-role-policies ] && key=attached
+    vals="$(tr ' ' '\n' <<<"$l" | sed -n "s/^$key=//p" | tr ',' '\n' | sed '/^$/d')"
+    if [ "$(arg --output)" = text ]; then tr '\n' '\t' <<<"$vals"; echo
+    elif [ -z "$vals" ]; then echo '[]'
+    else jq -R . <<<"$vals" | jq -sc .; fi ;;
+  "iam get-role-policy")
+    l="$(line "role $(arg --role-name)")"
+    grep -qE "inline=([^ ]*,)?$(arg --policy-name)(,| |$)" <<<"$l" && echo '{}' || { echo "An error occurred (NoSuchEntity)" >&2; exit 254; } ;;
+  "iam list-instance-profiles-for-role") echo ;;
+  "iam detach-role-policy"|"iam delete-role-policy"|"iam delete-role") ;;
+  *) echo "unexpected aws $*" >&2; exit 2 ;;
+esac

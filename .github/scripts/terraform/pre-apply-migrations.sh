@@ -19,17 +19,10 @@
 #   so the plan finds the listener as configured and only deletes the old,
 #   now unused group.
 #
-#   Container Insights log groups (modules/cluster/logs.tf): created by the CloudWatch
-#   add-on before Terraform managed them, and kept when a cluster is destroyed.
-#   Imported when they exist so Terraform can set their retention.
-#
-#   Resources an interrupted apply left outside state: the first applies of
-#   the pod target group change created some of its resources (the ALB to pods
-#   rule, the controller's IAM role and policy and Pod Identity association,
-#   two SSM parameters) without recording them, so the next apply fails with
-#   "already exists". Each one missing from state is imported when it exists
-#   in AWS; when it does not, the import fails harmlessly and the apply
-#   creates it.
+#   Resources that exist in AWS but not in state (leftovers of an interrupted
+#   apply, a lost state, or the console) are not handled here: the step after
+#   this one, adopt-existing.sh, finds and reuses them for every resource type
+#   it knows.
 set -euo pipefail
 
 : "${AWS_REGION:?AWS_REGION is required}"
@@ -46,49 +39,6 @@ NEW_TG="$ENV_ADDR.edge.aws_lb_target_group.api_pods"
 LISTENER="$ENV_ADDR.edge.aws_lb_listener.https"
 
 STATE="$(terraform state list 2>/dev/null || true)"
-
-# adopt <address> <import id>: import when missing from state (under its new
-# or its pre-split address) and present in AWS.
-adopt() {
-  state_has "$1" && return 0
-  [ -n "$2" ] || return 0
-  local out
-  # TF_CLI_ARGS_plan holds -var-file=<tfvars> when one is configured
-  # (terraform-config action); import needs the same variables as plan.
-  # shellcheck disable=SC2086
-  if out="$(terraform import -input=false -no-color ${TF_CLI_ARGS_plan:-} "$1" "$2" 2>&1)"; then
-    echo "Adopted $1 ($2) into state."
-  elif grep -qiE 'non-existent|not found|NoSuchEntity|does not exist|Cannot import' <<<"$out"; then
-    echo "$1: not in AWS either; the apply creates it."
-  else
-    echo "::warning::Could not import $1 ($2): $(grep -m1 'Error' <<<"$out" | cut -c1-300)"
-  fi
-}
-
-if state_has "$ENV_ADDR.cluster.aws_eks_cluster.this"; then
-  CLUSTER_SG="$(state_attr "$ENV_ADDR.cluster.aws_eks_cluster.this" '.vpc_config[0].cluster_security_group_id')"
-  ALB_SG="$(state_attr "$ENV_ADDR.edge.aws_security_group.alb" '.id')"
-  if [ -n "$CLUSTER_SG" ] && [ -n "$ALB_SG" ]; then
-    adopt "$ENV_ADDR.edge.aws_security_group_rule.pods_from_alb" "${CLUSTER_SG}_ingress_tcp_3001_3001_${ALB_SG}"
-  fi
-  adopt "$ENV_ADDR.gitops.aws_iam_role.lb_controller" "$NAME-lb-controller"
-  adopt "$ENV_ADDR.gitops.aws_iam_role_policy.lb_controller" "$NAME-lb-controller:$NAME-lb-controller-targets"
-  ASSOC="$(aws eks list-pod-identity-associations --region "$AWS_REGION" --cluster-name "$NAME" \
-    --namespace kube-system --service-account aws-load-balancer-controller \
-    --query 'associations[0].associationId' --output text 2>/dev/null || true)"
-  if [ -n "$ASSOC" ] && [ "$ASSOC" != "None" ]; then
-    adopt "$ENV_ADDR.gitops.aws_eks_pod_identity_association.lb_controller" "$NAME,$ASSOC"
-  fi
-  adopt 'module.environment.aws_ssm_parameter.deployment["api_target_group_arn"]' "/axoview/$ENV_NAME/deployment/api_target_group_arn"
-  adopt 'module.environment.aws_ssm_parameter.deployment["vpc_id"]' "/axoview/$ENV_NAME/deployment/vpc_id"
-  STATE="$(terraform state list 2>/dev/null || true)"
-fi
-
-# Container Insights log groups are adopted by Terraform's declarative
-# import blocks (envs/<env>/log-group-imports.tf). The old imperative
-# terraform import failed with "Invalid for_each argument" when cluster
-# attributes were not yet known, and this script treated it as a warning.
-# Never retry those imports here: discovery runs before the Terraform plan.
 
 if ! grep -qxF "$OLD_TG" <<<"$STATE"; then
   echo "No pending listener migration."

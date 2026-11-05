@@ -53,7 +53,7 @@ ROWS="$(jq -r --argjson protected "$PROTECTED" --argjson allowed "$ALLOWED_JSON"
   | @tsv' <<<"$PLAN_JSON")"
 
 COUNTS="$(jq -r '[.resource_changes[]? | select(.mode == "managed") | .change.actions] as $a
-  | "\([$a[] | select(index("create") and (index("delete") | not))] | length) to add, \([$a[] | select(. == ["update"])] | length) to change, \([$a[] | select(index("delete") and (index("create") | not))] | length) to destroy, \([$a[] | select(index("delete") and index("create"))] | length) to replace"' <<<"$PLAN_JSON")"
+  | "\([$a[] | select(index("create") and (index("delete") | not))] | length) to add, \([$a[] | select(. == ["update"])] | length) to change, \([$a[] | select(index("delete") and (index("create") | not))] | length) to destroy, \([$a[] | select(index("delete") and index("create"))] | length) to replace, \([.resource_changes[]? | select(.change.importing != null)] | length) to import"' <<<"$PLAN_JSON")"
 
 BLOCKED="$(awk -F'\t' '$3 == "yes" && $4 == "no" { print $1 " (" $2 ")" }' <<<"$ROWS")"
 

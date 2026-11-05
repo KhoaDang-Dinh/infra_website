@@ -1,0 +1,49 @@
+{
+  "format_version": "1.2",
+  "resource_changes": [
+    {"address": "module.environment.module.cluster.aws_cloudwatch_log_group.container_insights[\"host\"]",
+     "module_address": "module.environment.module.cluster", "mode": "managed", "type": "aws_cloudwatch_log_group",
+     "change": {"actions": ["create"], "after": {"name": "/aws/containerinsights/axoview-dev/host"}, "after_unknown": {"arn": true}}},
+    {"address": "module.environment.module.cluster.aws_cloudwatch_log_group.container_insights[\"application\"]",
+     "module_address": "module.environment.module.cluster", "mode": "managed", "type": "aws_cloudwatch_log_group",
+     "change": {"actions": ["create"], "after": {"name": "/aws/containerinsights/axoview-dev/application"}, "after_unknown": {"arn": true}}},
+    {"address": "module.environment.aws_ssm_parameter.deployment[\"vpc_id\"]",
+     "module_address": "module.environment", "mode": "managed", "type": "aws_ssm_parameter",
+     "change": {"actions": ["create"], "after": {"name": "/axoview/dev/deployment/vpc_id"}, "after_unknown": {"value": true}}},
+    {"address": "module.environment.module.cluster.aws_eks_cluster.this",
+     "module_address": "module.environment.module.cluster", "mode": "managed", "type": "aws_eks_cluster",
+     "change": {"actions": ["create"], "after": {"name": "axoview-dev"}, "after_unknown": {"arn": true}}},
+    {"address": "module.environment.module.cluster.aws_eks_addon.pod_identity",
+     "module_address": "module.environment.module.cluster", "mode": "managed", "type": "aws_eks_addon",
+     "change": {"actions": ["create"], "after": {"addon_name": "eks-pod-identity-agent"}, "after_unknown": {"cluster_name": true}}},
+    {"address": "module.environment.module.data.aws_s3_bucket.frontend",
+     "module_address": "module.environment.module.data", "mode": "managed", "type": "aws_s3_bucket",
+     "change": {"actions": ["create"], "after": {"bucket": "axoview-dev-frontend-123456789012"}, "after_unknown": {"arn": true}}},
+    {"address": "module.environment.module.edge.aws_lb.api",
+     "module_address": "module.environment.module.edge", "mode": "managed", "type": "aws_lb",
+     "change": {"actions": ["no-op"], "after": {"name": "axoview-dev-api"}, "after_unknown": {}}},
+    {"address": "module.environment.module.gitops.aws_iam_role.image_updater",
+     "module_address": "module.environment.module.gitops", "mode": "managed", "type": "aws_iam_role",
+     "change": {"actions": ["create"], "after": {"name": "axoview-dev-image-updater"}, "after_unknown": {"arn": true, "id": true}}},
+    {"address": "module.environment.module.gitops.aws_iam_role.lb_controller",
+     "module_address": "module.environment.module.gitops", "mode": "managed", "type": "aws_iam_role",
+     "change": {"actions": ["create"], "after": {"name": "axoview-dev-lb-controller"}, "after_unknown": {"arn": true, "id": true}}},
+    {"address": "module.environment.module.gitops.aws_iam_role_policy.image_updater",
+     "module_address": "module.environment.module.gitops", "mode": "managed", "type": "aws_iam_role_policy",
+     "change": {"actions": ["create"], "after": {"name": "axoview-dev-image-updater-ecr"}, "after_unknown": {"role": true, "id": true}}},
+    {"address": "module.environment.module.gitops.aws_iam_role_policy.lb_controller",
+     "module_address": "module.environment.module.gitops", "mode": "managed", "type": "aws_iam_role_policy",
+     "change": {"actions": ["create"], "after": {"name": "axoview-dev-lb-controller-targets"}, "after_unknown": {"role": true, "id": true}}},
+    {"address": "module.environment.module.observability.aws_sns_topic.alerts",
+     "module_address": "module.environment.module.observability", "mode": "managed", "type": "aws_sns_topic",
+     "change": {"actions": ["create"], "after": {"name": "axoview-dev-alerts"}, "after_unknown": {"arn": true}}}
+  ],
+  "configuration": {"root_module": {"module_calls": {"environment": {"module": {"module_calls": {
+    "gitops": {"module": {"resources": [
+      {"address": "aws_iam_role_policy.image_updater", "mode": "managed", "type": "aws_iam_role_policy", "name": "image_updater",
+       "expressions": {"role": {"references": ["aws_iam_role.image_updater.id", "aws_iam_role.image_updater"]}}},
+      {"address": "aws_iam_role_policy.lb_controller", "mode": "managed", "type": "aws_iam_role_policy", "name": "lb_controller",
+       "expressions": {"role": {"references": ["aws_iam_role.lb_controller.id", "aws_iam_role.lb_controller"]}}}
+    ]}}
+  }}}}}}
+}
