@@ -8,6 +8,7 @@ name: Script tests
 #     stubbed kubectl and aws (.github/scripts/deploy/tests/argocd-bootstrap),
 #   - which AI_* flags the API gets per environment (deploy/tests/ai-settings),
 #   - the state address helpers (terraform/tests/state-lib),
+#   - reuse of resources that exist outside state (terraform/tests/adopt-existing),
 #   - the canary-abort Lambda's unit tests.
 on:
   pull_request:
@@ -51,8 +52,8 @@ jobs:
       - name: AI settings tests
         run: .github/scripts/deploy/tests/ai-settings/run.sh
 
-      - name: Existing CloudWatch log-group discovery tests
-        run: bash .github/scripts/terraform/tests/log-group-imports/run.sh
+      - name: Existing resource adoption tests
+        run: .github/scripts/terraform/tests/adopt-existing/run.sh
 
       - name: State address helper tests
         run: .github/scripts/terraform/tests/state-lib/run.sh
