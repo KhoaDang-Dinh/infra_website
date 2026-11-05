@@ -3,7 +3,7 @@
 Bootstrap the state bucket once from a trusted administrative session:
 
 ```bash
-cd bootstrap/state
+cd envs/bootstrap/state
 terraform init
 terraform apply
 ```

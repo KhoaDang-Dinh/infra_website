@@ -21,7 +21,7 @@ promotion, rollback) is Git in this repository, applied by Argo CD
 
 ## Who can push
 
-`bootstrap/artifacts` creates the role `axoview-image-publisher` and publishes its ARN
+`envs/bootstrap/artifacts` creates the role `axoview-image-publisher` and publishes its ARN
 and both repository names in SSM:
 
 ```text

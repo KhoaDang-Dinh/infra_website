@@ -1,5 +1,5 @@
 # Helm values for the aws-load-balancer-controller chart (eks-charts), installed
-# in kube-system by .github/scripts/argocd-bootstrap.sh (version pinned there;
+# in kube-system by .github/scripts/deploy/argocd-bootstrap.sh (version pinned there;
 # clusterName, region and vpcId are added at install time).
 #
 # Only its TargetGroupBinding feature is used: it keeps the API pod IPs

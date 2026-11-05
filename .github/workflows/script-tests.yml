@@ -3,10 +3,11 @@ name: Script tests
 # The deploy scripts run only inside Apply infrastructure, against a real cluster,
 # so a mistake used to surface mid-deploy. This checks them on the PR instead:
 #   - shellcheck (warnings and errors) on every script; argocd-bootstrap.sh is
-#     checked with its bootstrap/ stages as one program (-x),
+#     checked with its deploy/bootstrap/ stages as one program (-x),
 #   - the Argo CD bootstrap tests: Application creation and the sync wait, with
-#     stubbed kubectl and aws (.github/scripts/tests/argocd-bootstrap),
-#   - which AI_* flags the API gets per environment (tests/ai-settings),
+#     stubbed kubectl and aws (.github/scripts/deploy/tests/argocd-bootstrap),
+#   - which AI_* flags the API gets per environment (deploy/tests/ai-settings),
+#   - the state address helpers (terraform/tests/state-lib),
 #   - the canary-abort Lambda's unit tests.
 on:
   pull_request:
@@ -15,7 +16,7 @@ on:
       - main
     paths:
       - ".github/scripts/**"
-      - "modules/environment/lambda/**"
+      - "modules/*/lambda/**"
       - ".github/workflows/script-tests.yml"
   workflow_dispatch:
 
@@ -38,21 +39,24 @@ jobs:
       - name: shellcheck
         run: |
           set -euo pipefail
-          # bootstrap/ stages read the entry script's variables: they are
-          # checked through argocd-bootstrap.sh, not on their own.
-          git ls-files -z '.github/scripts/*.sh' '.github/scripts/tests/*/bin/*' \
-              ':(exclude).github/scripts/bootstrap/*' \
+          # deploy/bootstrap/ stages read the entry script's variables: they
+          # are checked through argocd-bootstrap.sh, not on their own.
+          git ls-files -z '.github/scripts/*.sh' '.github/scripts/*/tests/*/bin/*' \
+              ':(exclude).github/scripts/deploy/bootstrap/*' \
             | xargs -0 shellcheck --severity=warning -x -P SCRIPTDIR
 
       - name: Argo CD bootstrap tests
-        run: .github/scripts/tests/argocd-bootstrap/run.sh
+        run: .github/scripts/deploy/tests/argocd-bootstrap/run.sh
 
       - name: AI settings tests
-        run: .github/scripts/tests/ai-settings/run.sh
+        run: .github/scripts/deploy/tests/ai-settings/run.sh
 
       - name: Existing CloudWatch log-group discovery tests
-        run: bash .github/scripts/tests/log-group-imports/run.sh
+        run: bash .github/scripts/terraform/tests/log-group-imports/run.sh
+
+      - name: State address helper tests
+        run: .github/scripts/terraform/tests/state-lib/run.sh
 
       - name: Canary-abort Lambda tests
-        working-directory: modules/environment/lambda
+        working-directory: modules/observability/lambda
         run: python3 -m unittest -v test_canary_abort

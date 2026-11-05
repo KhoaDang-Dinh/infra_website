@@ -100,9 +100,9 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           if [ -n "$RELEASE" ]; then
-            .github/scripts/promote-to-prod.sh --release "$RELEASE"
+            .github/scripts/release/promote-to-prod.sh --release "$RELEASE"
           else
-            .github/scripts/promote-to-prod.sh "$RUNNER_TEMP/dev-app.json"
+            .github/scripts/release/promote-to-prod.sh "$RUNNER_TEMP/dev-app.json"
           fi
 
       - name: Open the promotion pull request

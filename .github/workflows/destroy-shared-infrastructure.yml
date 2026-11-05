@@ -2,7 +2,7 @@ name: Destroy shared infrastructure
 
 # Tears down the foundation that dev and prod share, after both environments
 # are gone. It is the build in reverse, with the same identity, state, backend
-# and inputs (.github/scripts/foundation.sh):
+# and inputs (.github/scripts/terraform/foundation.sh):
 #
 #   build   (Apply infrastructure, EC2 role):  bootstrap -> global DNS -> env
 #   destroy (env workflows, then this one):    env -> global DNS -> bootstrap
@@ -84,7 +84,7 @@ jobs:
 
       - name: Ensure official AWS CLI v2
         shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
+        run: bash .github/scripts/tools/ensure-awscli-v2.sh
 
       - name: Enforce branch and confirmation
         shell: bash
@@ -186,7 +186,7 @@ jobs:
 
       - name: Ensure official AWS CLI v2
         shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
+        run: bash .github/scripts/tools/ensure-awscli-v2.sh
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -200,7 +200,7 @@ jobs:
           ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
           DESTROY_DNS_ZONE: ${{ inputs.destroy_dns_zone }}
           DELETE_GOOGLE_OAUTH_SECRET: ${{ inputs.delete_google_oauth_secret }}
-        run: bash .github/scripts/foundation.sh destroy
+        run: bash .github/scripts/terraform/foundation.sh destroy
 
       - name: Summary
         if: ${{ always() }}

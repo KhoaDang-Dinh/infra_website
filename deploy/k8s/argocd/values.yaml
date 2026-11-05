@@ -1,5 +1,5 @@
 # Helm values for the argo-cd chart, installed in each environment's own
-# cluster by .github/scripts/argocd-bootstrap.sh (chart version pinned there).
+# cluster by .github/scripts/deploy/argocd-bootstrap.sh (chart version pinned there).
 #
 # Kept small for two t3.medium nodes, and free of anything that creates AWS
 # resources outside Terraform: every Service is ClusterIP, nothing asks for a

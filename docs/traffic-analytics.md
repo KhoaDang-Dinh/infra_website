@@ -10,7 +10,7 @@ CloudFront (standard logging v2, Parquet, delivered every few minutes)
   -> Athena workgroup  axoview-<env>-traffic  (1 GB scan cap per query, saved queries)
 ```
 
-Defined in `modules/environment/traffic_logs.tf` and `traffic_queries.tf`.
+Defined in `modules/edge/traffic_logs.tf` and `modules/edge/traffic_queries.tf`.
 
 ## Using it
 
