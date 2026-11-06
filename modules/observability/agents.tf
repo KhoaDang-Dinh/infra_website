@@ -109,7 +109,7 @@ resource "aws_cloudwatch_metric_alarm" "mcp_surge" {
   count = var.docs_search_enabled ? 1 : 0
 
   alarm_name        = "${var.name}-mcp-surge"
-  alarm_description = "More than ${var.mcp_tool_calls_alarm_threshold} MCP tool calls in 5 minutes, twice in a row: an AI agent stuck in a loop or abuse of the public endpoint. Cost is capped per pod per day (AI_MCP_DAILY_VECTOR_LIMIT, then keyword-only search); the WAF rate rule and the ALB logs show the callers. ${local.where_to_look}"
+  alarm_description = "More than ${var.mcp_tool_calls_alarm_threshold} MCP tool calls in 5 minutes, twice in a row: an AI agent stuck in a loop or abuse of the public endpoint. Cost is capped per pod per day (AI_MCP_DAILY_VECTOR_LIMIT, then keyword-only search), but nothing limits requests per caller: find the callers in the CloudFront traffic logs (this environment's Athena workgroup, uri /api/mcp). ${local.where_to_look}"
   namespace         = local.ai_metric_namespace
   metric_name       = "mcp_tool_calls"
   statistic         = "Sum"
