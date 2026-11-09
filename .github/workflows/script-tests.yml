@@ -52,6 +52,9 @@ jobs:
       - name: AI settings tests
         run: .github/scripts/deploy/tests/ai-settings/run.sh
 
+      - name: Deploy bundle ORAS install tests
+        run: .github/scripts/deploy/tests/publish-deploy-bundle/run.sh
+
       - name: Existing resource adoption tests
         run: .github/scripts/terraform/tests/adopt-existing/run.sh
 

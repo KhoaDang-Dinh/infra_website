@@ -51,16 +51,38 @@ repo="${ECR_DEPLOY_REPOSITORY:-$(aws ssm get-parameter --name /axoview/bootstrap
 account="$(aws sts get-caller-identity --query Account --output text)"
 registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
 
-# ORAS, pinned and checksum-verified.
-if ! command -v oras >/dev/null || ! oras version 2>/dev/null | grep -q "Version: *$ORAS_VERSION"; then
+# ORAS, pinned and checksum-verified, kept between runs. An apply used to
+# download it from GitHub Releases every time, so a 504 from there failed the
+# apply after Terraform had already succeeded and skipped the Argo CD sync.
+# Now the verified binary is kept in the runner's tool cache (with its digest,
+# re-checked on every use), and a download retries.
+oras_ok() { command -v oras >/dev/null && oras version 2>/dev/null | grep -q "Version: *$ORAS_VERSION"; }
+if ! oras_ok; then
+  cache="${ORAS_CACHE_DIR:-${RUNNER_TOOL_CACHE:-$HOME/.cache}/oras/$ORAS_VERSION}"
+  if [ -x "$cache/oras" ] && [ -f "$cache/oras.sha256" ] \
+    && (cd "$cache" && sha256sum -c --quiet oras.sha256 >/dev/null 2>&1); then
+    PATH="$cache:$PATH"
+  fi
+fi
+if ! oras_ok; then
   case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "::error::Unsupported CPU $(uname -m)."; exit 1 ;; esac
-  base="https://github.com/oras-project/oras/releases/download/v$ORAS_VERSION"
+  base="${ORAS_DOWNLOAD_BASE:-https://github.com/oras-project/oras/releases/download}/v$ORAS_VERSION"
   file="oras_${ORAS_VERSION}_linux_${arch}.tar.gz"
-  curl -fsSL "$base/$file" -o "$tmp/$file"
-  curl -fsSL "$base/oras_${ORAS_VERSION}_checksums.txt" -o "$tmp/checksums.txt"
+  fetch() {
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 300 "$1" -o "$2"
+  }
+  fetch "$base/$file" "$tmp/$file"
+  fetch "$base/oras_${ORAS_VERSION}_checksums.txt" "$tmp/checksums.txt"
   (cd "$tmp" && grep " $file\$" checksums.txt | sha256sum -c --quiet -)
   mkdir -p "$tmp/bin" && tar -xzf "$tmp/$file" -C "$tmp/bin" oras
   PATH="$tmp/bin:$PATH"
+  # Keep it for the next run. Best effort: a cache that cannot be written only
+  # means another download next time. Written under a temporary name and moved,
+  # so a concurrent run never sees half a binary.
+  if mkdir -p "$cache" 2>/dev/null && cp "$tmp/bin/oras" "$cache/.oras.$$" 2>/dev/null; then
+    (cd "$cache" && mv -f ".oras.$$" oras && sha256sum oras > ".oras.sha256.$$" && mv -f ".oras.sha256.$$" oras.sha256) \
+      || echo "::warning::Could not keep ORAS in $cache; the next run downloads it again."
+  fi
 fi
 
 # The bundle: base/ and overlays/<env>/ with their relative paths intact.

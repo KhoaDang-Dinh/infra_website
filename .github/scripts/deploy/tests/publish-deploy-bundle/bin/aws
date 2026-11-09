@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# aws stub for publish-deploy-bundle tests: the two lookups the script makes.
+case "$1 $2" in
+  "ssm get-parameter") echo "axoview-deploy" ;;
+  "sts get-caller-identity") echo "123456789012" ;;
+  *) echo "aws stub: unexpected: $*" >&2; exit 1 ;;
+esac

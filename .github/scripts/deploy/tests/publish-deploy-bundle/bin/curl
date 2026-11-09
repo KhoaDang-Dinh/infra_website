@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# curl stub: serves GitHub Releases URLs from $FIXTURES and logs each call to
+# $CURL_LOG. CURL_FAIL=1 answers like an unreachable GitHub (exit 22).
+url="" out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+echo "$url" >> "${CURL_LOG:?}"
+[ "${CURL_FAIL:-0}" = 1 ] && { echo "curl: (22) The requested URL returned error: 504" >&2; exit 22; }
+cp "${FIXTURES:?}/$(basename "$url")" "$out"
