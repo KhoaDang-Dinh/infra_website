@@ -383,8 +383,10 @@ jobs:
 
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
+      # Runs whenever Terraform applied, even if publishing the bundle failed:
+      # these are the inputs now in the state, which a destroy reads.
       - name: Save applied Terraform config to S3
-        if: ${{ env.TF_CONFIG_S3_URI != '' && steps.apply.outputs.applied == 'true' }}
+        if: ${{ !cancelled() && env.TF_CONFIG_S3_URI != '' && steps.apply.outputs.applied == 'true' }}
         working-directory: ${{ steps.stack.outputs.dir }}
         shell: bash
         env:
@@ -400,7 +402,7 @@ jobs:
           printf -- '- Applied inputs saved to `%s`\n' "$DEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Outputs
-        if: steps.apply.outputs.applied == 'true'
+        if: ${{ !cancelled() && steps.apply.outputs.applied == 'true' }}
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform output
 
