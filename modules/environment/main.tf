@@ -104,6 +104,7 @@ module "identity" {
   project_name      = var.project_name
   domain_name       = var.domain_name
   mobile_app_scheme = var.mobile_app_scheme
+  app_role_name     = module.data.app_role_name
 }
 
 module "ai" {

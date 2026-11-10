@@ -23,3 +23,8 @@ variable "mobile_app_scheme" {
     error_message = "mobile_app_scheme must be a lower-case URL scheme such as axoview, and not http(s), javascript, data or file."
   }
 }
+
+variable "app_role_name" {
+  description = "The API pods' IAM role (data module): it may look accounts up in this pool, for sharing by email."
+  type        = string
+}
