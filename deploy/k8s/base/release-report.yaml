@@ -9,8 +9,9 @@
 #   - SyncFail: the sync failed (unhealthy rollout, smoke test failed); it
 #     reports the version that was being deployed.
 # Read-only: get the Deployment and the frontend Job, list ReplicaSets. Each
-# line also names the API version's pull request, from the public GitHub API
-# (api.github.com over the NAT; no token).
+# line also names the API version's pull request: from the API's own /healthz
+# (http://axoview-api, the release baked into its image), else from the public
+# GitHub API (api.github.com over the NAT; no token) for older images.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

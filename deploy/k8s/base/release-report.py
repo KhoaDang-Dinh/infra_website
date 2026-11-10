@@ -8,10 +8,15 @@ its ReplicaSets (read-only RBAC) and prints one line the dashboard parses:
 
 at= is the report's time in the team's zone (DISPLAY_UTC_OFFSET, +07:00 by
 default), ISO 8601 with its offset: CloudWatch log tables show only UTC.
-pr= and title= say what the API version is, from its commit on GitHub (the
-app repository is public): a merge commit "Merge pull request #<n> from ..."
-carries the PR title after a blank line; any other commit, its first line.
-- when GitHub cannot be reached. title= is always last and may hold spaces.
+pr= and title= say what the API version is. First from the API itself: an
+image built by "Push images to ECR" carries its commit, PR and title, and
+/healthz returns them to callers inside the cluster (axoview
+src/releaseInfo.js), so a private repository works with no token. Only when
+the API has no release for that commit (an image built before that, or a
+broken rollout) from the commit on the public GitHub API: a merge commit
+"Merge pull request #<n> from ..." carries the PR title after a blank line;
+any other commit, its first line. - when neither knows. title= is always
+last and may hold spaces.
 
 A failed sync also has reason=<r>[,<r>...] before title= (no spaces; - when
 nothing explains it), so CloudWatch says why, not only that it failed:
@@ -56,6 +61,7 @@ REVISION = "deployment.kubernetes.io/revision"
 REVISION_HISTORY = "deployment.kubernetes.io/revision-history"
 # A rollout finished within this window counts as part of this sync.
 RECENT = timedelta(minutes=int(os.environ.get("RECENT_MINUTES", "20")))
+API_SERVICE = os.environ.get("API_SERVICE_URL", "http://axoview-api")
 APP_REPOSITORY = os.environ.get("APP_REPOSITORY", "KhoaDang-Dinh/axoview")
 GITHUB_API = os.environ.get("GITHUB_API", "https://api.github.com")
 TITLE_MAX = 120
@@ -129,11 +135,25 @@ def github_commit_message(sha):
         return json.load(response).get("commit", {}).get("message", "")
 
 
-def pull_request(api_tag, fetch=github_commit_message):
-    """(pr, title) for the API version; ("-", "-") when it has no commit or GitHub fails."""
+def api_release():
+    """The release the running API reports on /healthz (in-cluster: no X-Forwarded-For)."""
+    request = urllib.request.Request(f"{API_SERVICE}/healthz", headers={"User-Agent": "axoview-release-report"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response).get("release")
+
+
+def pull_request(api_tag, fetch=github_commit_message, from_api=api_release):
+    """(pr, title) for the API version: the API's own release, else GitHub; ("-", "-") if neither."""
     sha = full_commit(api_tag)
     if not sha:
         return "-", "-"
+    try:
+        release = from_api() or {}
+        # Only this version's: in a failed rollout the Service may still reach old pods.
+        if release.get("commit") == sha:
+            return release.get("pr") or "-", clean_title(release.get("title"))
+    except Exception as error:
+        print(f"axoview_release_error api release {type(error).__name__}: {error}", file=sys.stderr, flush=True)
     try:
         return describe_commit(fetch(sha))
     except Exception as error:  # the report matters more than its title

@@ -48,22 +48,48 @@ class DescribeCommit(unittest.TestCase):
         self.assertTrue(title.endswith("…"))
 
 
+def no_api():
+    return None
+
+
+def boom(*_args):
+    raise OSError("unreachable")
+
+
 class PullRequest(unittest.TestCase):
-    def test_looks_up_the_full_commit_of_a_release_tag(self):
+    def test_the_api_release_wins_and_github_is_not_asked(self):
+        calls = []
+        result = rr.pull_request(
+            f"dev-{SHA}", fetch=calls.append,
+            from_api=lambda: {"commit": SHA, "pr": "53", "title": "fix(app): keep the page id  stable"},
+        )
+        self.assertEqual((result, calls), (("53", "fix(app): keep the page id stable"), []))
+
+    def test_an_api_release_of_another_commit_is_ignored(self):
+        result = rr.pull_request(
+            f"dev-{SHA}", fetch=lambda sha: "Merge pull request #54 from x/y\n\nT",
+            from_api=lambda: {"commit": "0" * 40, "pr": "52", "title": "old pods"},
+        )
+        self.assertEqual(result, ("54", "T"))
+
+    def test_github_when_the_api_has_no_release_or_cannot_be_reached(self):
         seen = []
-        result = rr.pull_request(f"dev-{SHA}", fetch=lambda sha: seen.append(sha) or "Merge pull request #53 from x/y\n\nT")
-        self.assertEqual((result, seen), (("53", "T"), [SHA]))
+        github = lambda sha: seen.append(sha) or "Merge pull request #53 from x/y\n\nT"  # noqa: E731
+        self.assertEqual(rr.pull_request(f"dev-{SHA}", fetch=github, from_api=no_api), ("53", "T"))
+        self.assertEqual(rr.pull_request(f"dev-{SHA}", fetch=github, from_api=boom), ("53", "T"))
+        self.assertEqual(seen, [SHA, SHA])
+
+    def test_an_api_release_without_a_pr(self):
+        result = rr.pull_request(f"dev-{SHA}", fetch=boom, from_api=lambda: {"commit": SHA, "pr": None, "title": None})
+        self.assertEqual(result, ("-", "-"))
 
     def test_no_lookup_for_a_tag_without_a_commit(self):
         calls = []
-        self.assertEqual(rr.pull_request("latest", fetch=calls.append), ("-", "-"))
+        self.assertEqual(rr.pull_request("latest", fetch=calls.append, from_api=boom), ("-", "-"))
         self.assertEqual(calls, [])
 
-    def test_github_failing_never_fails_the_report(self):
-        def boom(_sha):
-            raise OSError("rate limited")
-
-        self.assertEqual(rr.pull_request(f"dev-{SHA}", fetch=boom), ("-", "-"))
+    def test_neither_answering_never_fails_the_report(self):
+        self.assertEqual(rr.pull_request(f"dev-{SHA}", fetch=boom, from_api=boom), ("-", "-"))
 
 
 class DisplayTime(unittest.TestCase):
