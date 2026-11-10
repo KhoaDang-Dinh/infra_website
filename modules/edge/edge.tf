@@ -395,6 +395,24 @@ resource "aws_cloudfront_distribution" "this" {
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
   }
 
+  # OAuth discovery for AI agents (Axoview ADR 0059): MCP clients look for the
+  # authorization server and protected resource metadata at the RFC 8414 /
+  # RFC 9728 well-known paths, which the API serves. Only these prefixes: the
+  # rest of /.well-known stays the site's.
+  dynamic "ordered_cache_behavior" {
+    for_each = ["/.well-known/oauth-*", "/.well-known/openid-configuration/*"]
+    content {
+      path_pattern             = ordered_cache_behavior.value
+      target_origin_id         = "api"
+      viewer_protocol_policy   = "https-only"
+      allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+      cached_methods           = ["GET", "HEAD"]
+      compress                 = true
+      cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
+      origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    }
+  }
+
   restrictions {
     geo_restriction {
       restriction_type = "none"
