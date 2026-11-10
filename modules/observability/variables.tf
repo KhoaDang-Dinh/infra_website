@@ -118,3 +118,14 @@ variable "mcp_tool_calls_alarm_threshold" {
   type        = number
   default     = 1500
 }
+
+variable "display_utc_offset" {
+  description = "The team's time zone as an offset from UTC (+HH:MM): the dashboard's graphs and its release times use it. Keep it equal to DISPLAY_UTC_OFFSET in deploy/k8s/base/release-report.yaml, which stamps the release lines."
+  type        = string
+  default     = "+07:00"
+
+  validation {
+    condition     = can(regex("^[+-][0-9]{2}:[0-9]{2}$", var.display_utc_offset))
+    error_message = "display_utc_offset must look like +07:00 or -05:30."
+  }
+}
