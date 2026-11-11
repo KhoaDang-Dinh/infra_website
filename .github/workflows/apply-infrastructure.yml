@@ -91,6 +91,10 @@ jobs:
       # Optional: Axoview AI chat with Bedrock Nova (modules/ai/ai.tf), per
       # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is true.
       TF_VAR_ai_nova_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_NOVA_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_NOVA_ENABLED) || 'false' }}
+      # Optional: model routing for the assistant (Axoview ADR 0061): harder
+      # messages go to Nova Pro. Needs AI_NOVA_ENABLED; off unless
+      # PROD_/DEV_AI_MODEL_ROUTING_ENABLED is true.
+      TF_VAR_ai_model_routing_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_MODEL_ROUTING_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_MODEL_ROUTING_ENABLED) || 'false' }}
       # Optional: the user manual as an S3 Vectors index for the assistant and MCP
       # (modules/ai/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is true.
       TF_VAR_ai_docs_search_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_DOCS_SEARCH_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_DOCS_SEARCH_ENABLED) || 'false' }}

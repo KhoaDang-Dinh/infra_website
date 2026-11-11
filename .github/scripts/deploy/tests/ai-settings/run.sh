@@ -11,11 +11,12 @@ failures=0
 LIVE=(AI_BEDROCK_MODEL_ID=apac.amazon.nova-lite-v1:0 AI_GUARDRAIL_ID=gr1 AI_GUARDRAIL_VERSION=1)
 
 # check <name> <expected exit> <expected flags, space-separated KEY=VALUE> -- <env assignments...>
+# A flag written !KEY must be absent.
 check() {
   local name="$1" want_exit="$2" want="$3"; shift 4
   local out code got
   out="$(
-    unset AI_ASSISTANT AI_DIAGRAM_CONTEXT AI_MCP_DOCS AI_AGENTS AI_BEDROCK_MODEL_ID AI_GUARDRAIL_ID AI_GUARDRAIL_VERSION AI_DOCS_VECTOR_BUCKET AI_DOCS_VECTOR_INDEX AI_EMBED_MODEL_ID
+    unset AI_ASSISTANT AI_DIAGRAM_CONTEXT AI_MCP_DOCS AI_AGENTS AI_BEDROCK_MODEL_ID AI_BEDROCK_STRONG_MODEL_ID AI_GUARDRAIL_ID AI_GUARDRAIL_VERSION AI_DOCS_VECTOR_BUCKET AI_DOCS_VECTOR_INDEX AI_EMBED_MODEL_ID
     ACCOUNTS=on
     for assignment in "$@"; do export "${assignment?}"; done
     resolve_ai_settings || exit $?
@@ -26,7 +27,11 @@ check() {
   local problems=()
   [ "$code" = "$want_exit" ] || problems+=("exit $code, expected $want_exit")
   for flag in $want; do
-    [[ " $got " == *" $flag "* ]] || problems+=("missing $flag")
+    if [[ "$flag" == '!'* ]]; then
+      [[ " $got " != *" ${flag#!}="* ]] || problems+=("unexpected ${flag#!}")
+    else
+      [[ " $got " == *" $flag "* ]] || problems+=("missing $flag")
+    fi
   done
   if [ ${#problems[@]} -eq 0 ]; then
     echo "ok   $name"
@@ -83,5 +88,15 @@ check "agents need accounts" 0 "AI_MCP_ENABLED=false AI_AGENT_WRITE_ENABLED=fals
 check "dev, agents switched off" 0 "AI_MCP_ENABLED=false AI_AGENT_WRITE_ENABLED=false" \
   -- ENV_NAME=dev AI_AGENTS=off "${LIVE[@]}"
 check "an unknown AI_AGENTS is refused" 1 "" -- ENV_NAME=dev AI_AGENTS=maybe
+
+check "model routing: off without the strong model from SSM" 0 "!AI_MODEL_ROUTING_ENABLED !AI_BEDROCK_STRONG_MODEL_ID" \
+  -- ENV_NAME=dev "${LIVE[@]}"
+check "model routing: on with live chat and the strong model from SSM" 0 \
+  "AI_MODEL_ROUTING_ENABLED=true AI_BEDROCK_STRONG_MODEL_ID=apac.amazon.nova-pro-v1:0" \
+  -- ENV_NAME=dev "${LIVE[@]}" AI_BEDROCK_STRONG_MODEL_ID=apac.amazon.nova-pro-v1:0
+check "model routing: never in the mock preview" 0 "!AI_MODEL_ROUTING_ENABLED !AI_BEDROCK_STRONG_MODEL_ID" \
+  -- ENV_NAME=dev AI_BEDROCK_STRONG_MODEL_ID=apac.amazon.nova-pro-v1:0
+check "model routing: never with the assistant off" 0 "!AI_MODEL_ROUTING_ENABLED" \
+  -- ENV_NAME=dev AI_ASSISTANT=off "${LIVE[@]}" AI_BEDROCK_STRONG_MODEL_ID=apac.amazon.nova-pro-v1:0
 
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed."; exit 1; }

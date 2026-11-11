@@ -1,7 +1,8 @@
 # --- Axoview AI chat (Phase 2: Bedrock Nova, axoview docs/ai/phase2.md) -------
 # Opt-in per environment (ai_nova_enabled, default off). When on: a Bedrock
 # guardrail the API applies to every input, retrieved passage and answer, an
-# IAM grant limited to that guardrail and the one configured Nova model, and
+# IAM grant limited to that guardrail and the configured Nova model (plus the
+# strong model when model routing is on), and
 # the IDs the API needs (SSM -> argocd-bootstrap.sh -> axoview-runtime-config).
 # The API only answers with the model when all of them are present (otherwise
 # it keeps its mock preview), and its daily request caps bound the spend.
@@ -13,6 +14,13 @@ locals {
   ai_model_base       = replace(var.ai_model_id, "/^(us|eu|apac|ca|jp|au)\\./", "")
   ai_model_is_profile = local.ai_model_base != var.ai_model_id
   ai_profile_arn      = "arn:${data.aws_partition.current.partition}:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.ai_model_id}"
+
+  # Model routing (Axoview ADR 0061): the API may also call a stronger Nova
+  # model for harder messages. Granted the same way as the configured model.
+  ai_routing            = local.ai_enabled && var.ai_model_routing_enabled
+  ai_strong_base        = replace(var.ai_strong_model_id, "/^(us|eu|apac|ca|jp|au)\\./", "")
+  ai_strong_is_profile  = local.ai_strong_base != var.ai_strong_model_id
+  ai_strong_profile_arn = "arn:${data.aws_partition.current.partition}:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.ai_strong_model_id}"
 }
 
 resource "aws_bedrock_guardrail" "ai" {
@@ -94,6 +102,31 @@ resource "aws_iam_role_policy" "app_ai" {
           Resource = "arn:${data.aws_partition.current.partition}:bedrock:${var.aws_region}::foundation-model/${var.ai_model_id}"
         },
       ] : statement if !local.ai_model_is_profile],
+      [for statement in [
+        {
+          Sid      = "InvokeStrongNovaProfile"
+          Effect   = "Allow"
+          Action   = ["bedrock:InvokeModel"]
+          Resource = local.ai_strong_profile_arn
+        },
+        {
+          Sid      = "InvokeStrongNovaThroughProfile"
+          Effect   = "Allow"
+          Action   = ["bedrock:InvokeModel"]
+          Resource = "arn:${data.aws_partition.current.partition}:bedrock:*::foundation-model/${local.ai_strong_base}"
+          Condition = {
+            StringEquals = { "bedrock:InferenceProfileArn" = local.ai_strong_profile_arn }
+          }
+        },
+      ] : statement if local.ai_routing && local.ai_strong_is_profile],
+      [for statement in [
+        {
+          Sid      = "InvokeStrongNova"
+          Effect   = "Allow"
+          Action   = ["bedrock:InvokeModel"]
+          Resource = "arn:${data.aws_partition.current.partition}:bedrock:${var.aws_region}::foundation-model/${var.ai_strong_model_id}"
+        },
+      ] : statement if local.ai_routing && !local.ai_strong_is_profile],
       [
         {
           Sid      = "ApplyGuardrail"

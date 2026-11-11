@@ -52,6 +52,12 @@ variable "cost_anomaly_monitor_arn" {
   default     = ""
 }
 
+variable "ai_model_routing_enabled" {
+  description = "Model routing for the assistant (modules/ai/ai.tf, Axoview ADR 0061): harder messages go to Nova Pro. Needs ai_nova_enabled. GitHub variable PROD_AI_MODEL_ROUTING_ENABLED, as TF_VAR_ai_model_routing_enabled. Off by default."
+  type        = bool
+  default     = false
+}
+
 variable "ai_docs_search_enabled" {
   description = "Public docs search: the user manual as an S3 Vectors index (modules/ai/docs_search.tf). GitHub variable PROD_AI_DOCS_SEARCH_ENABLED, as TF_VAR_ai_docs_search_enabled. Off by default."
   type        = bool

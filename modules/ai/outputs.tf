@@ -2,6 +2,10 @@ output "ai_enabled" {
   value = local.ai_enabled
 }
 
+output "model_routing_enabled" {
+  value = local.ai_routing
+}
+
 output "docs_search_enabled" {
   value = local.docs_search_enabled
 }

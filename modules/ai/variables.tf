@@ -24,6 +24,23 @@ variable "ai_model_id" {
   }
 }
 
+variable "ai_model_routing_enabled" {
+  description = "Model routing for the assistant (Axoview ADR 0061): also grant ai_strong_model_id and publish it, so the API sends harder messages to it. Needs ai_nova_enabled. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "ai_strong_model_id" {
+  description = "The stronger Nova text model for model routing, called the same way as ai_model_id. Used only when ai_model_routing_enabled is on."
+  type        = string
+  default     = "apac.amazon.nova-pro-v1:0"
+
+  validation {
+    condition     = can(regex("^(?:(?:us|eu|apac|ca|jp|au)\\.)?amazon\\.nova-(?:micro|lite|pro)-v1:0$", var.ai_strong_model_id))
+    error_message = "ai_strong_model_id must be an Amazon Nova text model (amazon.nova-pro-v1:0) or its inference profile (apac.amazon.nova-pro-v1:0); the API accepts only these."
+  }
+}
+
 variable "ai_docs_search_enabled" {
   description = "Public docs search (docs_search.tf): an S3 Vectors index of the Axoview user manual, the docs-index Job's role and the API's query grant. Off by default; the API then searches the manual by keyword only."
   type        = bool
