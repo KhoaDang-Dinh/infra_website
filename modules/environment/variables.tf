@@ -156,6 +156,18 @@ variable "ai_model_id" {
 
 }
 
+variable "ai_model_routing_enabled" {
+  description = "Model routing for the assistant (Axoview ADR 0061): the API may send harder messages to ai_strong_model_id. Needs ai_nova_enabled. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "ai_strong_model_id" {
+  description = "The stronger Nova text model for model routing, called the same way as ai_model_id."
+  type        = string
+  default     = "apac.amazon.nova-pro-v1:0"
+}
+
 variable "application_log_retention_days" {
   description = "Days CloudWatch keeps the cluster's application logs (API, Argo CD, jobs). One of CloudWatch's allowed values."
   type        = number

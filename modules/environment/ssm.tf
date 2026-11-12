@@ -24,6 +24,9 @@ locals {
     ai_bedrock_model_id  = var.ai_model_id
     ai_guardrail_id      = module.ai.guardrail_id
     ai_guardrail_version = module.ai.guardrail_version
+    } : {}, module.ai.model_routing_enabled ? {
+    # Its presence is what switches model routing on in the API (ai-settings.sh).
+    ai_strong_model_id = var.ai_strong_model_id
     } : {}, module.ai.docs_search_enabled ? {
     docs_vector_bucket = module.ai.docs_vector_bucket
     docs_vector_index  = module.ai.docs_vector_index

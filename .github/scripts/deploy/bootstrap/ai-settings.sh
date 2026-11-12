@@ -22,6 +22,8 @@
 #                      approves it (with page suggestions). Every change
 #                      waits for the person. Needs accounts. Unset = on for
 #                      dev, off for prod.
+#   AI_BEDROCK_STRONG_MODEL_ID: from SSM, set only when Terraform's
+#                      ai_model_routing_enabled is on; switches model routing on.
 #   AI_BEDROCK_MODEL_ID, AI_GUARDRAIL_ID, AI_GUARDRAIL_VERSION: from SSM, set
 #                      only when Terraform's ai_nova_enabled is on.
 #   AI_DOCS_VECTOR_BUCKET, AI_DOCS_VECTOR_INDEX, AI_EMBED_MODEL_ID: from SSM,
@@ -126,6 +128,17 @@ resolve_ai_settings() {
       --from-literal=AI_GUARDRAIL_VERSION="$AI_GUARDRAIL_VERSION"
     )
     AI_MODE="live Nova chat ($AI_BEDROCK_MODEL_ID, guardrail $AI_GUARDRAIL_ID v$AI_GUARDRAIL_VERSION)"
+    # Model routing (Axoview ADR 0061): the strong model's ID is in SSM only
+    # when Terraform's ai_model_routing_enabled granted it, so its presence is
+    # the switch. The API sends harder messages to it and falls back to the
+    # configured model if it fails.
+    if [ -n "${AI_BEDROCK_STRONG_MODEL_ID:-}" ]; then
+      AI_SETTINGS+=(
+        --from-literal=AI_MODEL_ROUTING_ENABLED=true
+        --from-literal=AI_BEDROCK_STRONG_MODEL_ID="$AI_BEDROCK_STRONG_MODEL_ID"
+      )
+      AI_MODE+=", model routing to $AI_BEDROCK_STRONG_MODEL_ID"
+    fi
     if [ "$context" = true ]; then
       AI_MODE+=", page suggestions on"
     else

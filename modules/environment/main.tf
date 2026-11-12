@@ -114,6 +114,8 @@ module "ai" {
   aws_region                = var.aws_region
   ai_nova_enabled           = var.ai_nova_enabled
   ai_model_id               = var.ai_model_id
+  ai_model_routing_enabled  = var.ai_model_routing_enabled
+  ai_strong_model_id        = var.ai_strong_model_id
   ai_docs_search_enabled    = var.ai_docs_search_enabled
   ai_embed_model_id         = var.ai_embed_model_id
   app_role_name             = module.data.app_role_name
