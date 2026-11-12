@@ -54,7 +54,7 @@ Dev uses Spot worker capacity as the cost-optimized baseline. Prod uses On-Deman
 There are three separate identity planes:
 
 1. **GitHub -> AWS**: GitHub OIDC with branch-scoped IAM roles. No long-lived AWS access keys.
-2. **EKS pod -> AWS**: EKS Pod Identity. The Axoview service account receives only the application data role.
+2. **EKS pod -> AWS**: EKS Pod Identity. The Axoview service account receives only the application data role. Besides its data, that role may run `cognito-idp:ListUsers` on its own environment's user pool (`modules/identity/app_user_lookup.tf`), so the API can find an account by verified email when a diagram is shared.
 3. **Customer -> application**: separate Cognito pool/client per environment, Authorization Code flow with no client secret. Application JWT verification is still an Axoview code task.
 
 ## Data
