@@ -14,6 +14,14 @@
 #   AI_MCP_DOCS        on/off: the public, read-only MCP endpoint (/api/mcp)
 #                      that serves the user manual to any MCP client. Unset =
 #                      on for dev, off for prod. Independent of chat.
+#   AI_AGENTS          on/off: AI agents working as their person (Axoview ADR
+#                      0059): outside agents (Claude Code, ChatGPT, ...) sign
+#                      in through Axoview's OAuth server and use the workspace
+#                      MCP server (/api/mcp/workspace), and the in-app
+#                      assistant may make a suggested change once its person
+#                      approves it (with page suggestions). Every change
+#                      waits for the person. Needs accounts. Unset = on for
+#                      dev, off for prod.
 #   AI_BEDROCK_MODEL_ID, AI_GUARDRAIL_ID, AI_GUARDRAIL_VERSION: from SSM, set
 #                      only when Terraform's ai_nova_enabled is on.
 #   AI_DOCS_VECTOR_BUCKET, AI_DOCS_VECTOR_INDEX, AI_EMBED_MODEL_ID: from SSM,
@@ -23,8 +31,7 @@
 #   written explicitly), AI_MODE (one line for the log). Returns 1 on an
 #   invalid input, after printing the error.
 #
-# Workspace MCP (OAuth), RAG over private data and agent writes stay false
-# until their stage ships.
+# RAG over private data stays false until its stage ships.
 
 resolve_ai_settings() {
   local chat=false guest=false context=false
@@ -64,6 +71,21 @@ resolve_ai_settings() {
     *) echo "::error::AI_MCP_DOCS must be on or off. Got: $AI_MCP_DOCS"; return 1 ;;
   esac
 
+  if [ -z "${AI_AGENTS:-}" ]; then
+    if [ "$ENV_NAME" = dev ]; then AI_AGENTS=on; else AI_AGENTS=off; fi
+  fi
+  local agents=false
+  case "$(tr '[:upper:]' '[:lower:]' <<<"$AI_AGENTS")" in
+    on|true) AI_AGENTS=on; agents=true ;;
+    off|false) AI_AGENTS=off ;;
+    *) echo "::error::AI_AGENTS must be on or off. Got: $AI_AGENTS"; return 1 ;;
+  esac
+  # An agent works as a signed-in person: without accounts there is no one.
+  if [ "$agents" = true ] && [ "${ACCOUNTS:-on}" = off ]; then
+    echo "::warning title=AI agents::AI_AGENTS is on but accounts are off in $ENV_NAME, so agents stay off."
+    agents=false
+  fi
+
   # Live answers from Bedrock Nova need the model and the guardrail, which
   # exist only when Terraform's ai_nova_enabled is on (modules/ai/ai.tf,
   # loaded from SSM). Without them the API reports liveChat false and the
@@ -80,10 +102,10 @@ resolve_ai_settings() {
     --from-literal=AI_CHAT_ENABLED="$chat"
     --from-literal=AI_GUEST_ENABLED="$guest"
     --from-literal=AI_DIAGRAM_CONTEXT_ENABLED="$context"
-    --from-literal=AI_MCP_ENABLED=false
+    --from-literal=AI_MCP_ENABLED="$agents"
     --from-literal=AI_MCP_DOCS_ENABLED="$mcp_docs"
     --from-literal=AI_RAG_ENABLED=false
-    --from-literal=AI_AGENT_WRITE_ENABLED=false
+    --from-literal=AI_AGENT_WRITE_ENABLED="$([ "$agents" = true ] && [ "$context" = true ] && echo true || echo false)"
   )
   # The manual's vector index (modules/ai/docs_search.tf): used by the assistant and MCP
   # search, and by the docs-index Job that fills it.
@@ -122,4 +144,5 @@ resolve_ai_settings() {
     echo "AI assistant in $ENV_NAME: $AI_ASSISTANT, $AI_MODE"
   fi
   echo "Manual search in $ENV_NAME: $docs_search; public MCP (/api/mcp): $AI_MCP_DOCS"
+  echo "AI agents in $ENV_NAME (workspace MCP /api/mcp/workspace, approvals): $([ "$agents" = true ] && echo on || echo off)"
 }
