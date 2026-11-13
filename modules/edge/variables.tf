@@ -104,5 +104,5 @@ variable "frontend_bucket_regional_domain_name" {
 
 variable "data_bucket_name" {
   description = "Private S3 data bucket for opt-in product events."
-  type = string
+  type        = string
 }
