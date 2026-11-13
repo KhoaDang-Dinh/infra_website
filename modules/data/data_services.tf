@@ -65,6 +65,19 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
   }
 }
 
+# First-party, opt-in product events in a private S3 prefix. Both current
+# and past object versions expire; the shared data bucket is versioned.
+resource "aws_s3_bucket_lifecycle_configuration" "product_analytics" {
+  bucket = aws_s3_bucket.data.id
+  rule {
+    id     = "expire-product-events"
+    status = "Enabled"
+    filter { prefix = "analytics/events/" }
+    expiration { days = 90 }
+    noncurrent_version_expiration { noncurrent_days = 1 }
+  }
+}
+
 resource "aws_dynamodb_table" "app" {
   name         = "${var.name}-app"
   billing_mode = "PAY_PER_REQUEST"
@@ -139,6 +152,12 @@ resource "aws_iam_role_policy" "app" {
         Effect   = "Allow"
         Action   = ["s3:ListBucket"]
         Resource = aws_s3_bucket.data.arn
+      },
+      {
+        Sid      = "PutProductAnalytics"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "${aws_s3_bucket.data.arn}/analytics/events/*"
       },
       {
         Sid    = "Metadata"

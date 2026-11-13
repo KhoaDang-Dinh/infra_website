@@ -50,3 +50,27 @@ and Athena $5 per TB scanned, so a small site pays cents a month. The bucket and
 workgroup are `force_destroy`, and the log delivery is a plain AWS resource in
 us-east-1, so environment destroys are unaffected. History goes with the
 environment.
+
+## First-party opt-in product analytics
+
+This is separate from CloudFront access logs. After the deployer explicitly sets
+`DEV_PRODUCT_ANALYTICS=on` or `PROD_PRODUCT_ANALYTICS=on` and applies the
+infrastructure, signed-in users are offered a per-browser consent choice.
+The default operator switch is off in dev and prod. Do Not Track is respected.
+Users may revisit their choice at `/app?analytics=settings`.
+
+Browser -> POST /api/analytics/events -> authenticated Express API ->
+gzipped NDJSON batches in the private data bucket -> Glue `product_events` ->
+existing Athena workgroup, saved `product-*` queries.
+
+Allowed events: editor_session_started, diagram_opened, ai_message_sent,
+agent_proposal_approved. No personal account identifier, IP, diagram ID,
+diagram text, prompts, or arbitrary payload fields are collected. A random
+in-memory session UUID supports *session*, not *unique user*, analytics.
+
+Only `s3:PutObject` on `analytics/events/*` is added to the API role.
+Event objects expire after 90 days; older object versions after 1 day.
+Lifecycle deletion is asynchronous. Events are best-effort and may be lost.
+Do not infer accurate conversion funnels, DAU or retention until a separate
+privacy-reviewed analytics identity design exists. At higher volume migrate
+to a buffered Firehose/Parquet stream to reduce S3 small-object overhead.

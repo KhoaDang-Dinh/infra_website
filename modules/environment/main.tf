@@ -79,6 +79,7 @@ module "edge" {
   vpc_id                               = module.network.vpc_id
   public_subnet_ids                    = module.network.public_subnet_ids
   cluster_security_group_id            = module.cluster.cluster_security_group_id
+  data_bucket_name                     = module.data.data_bucket_name
   frontend_bucket_id                   = module.data.frontend_bucket_id
   frontend_bucket_arn                  = module.data.frontend_bucket_arn
   frontend_bucket_regional_domain_name = module.data.frontend_bucket_regional_domain_name
