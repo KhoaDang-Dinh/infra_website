@@ -101,3 +101,8 @@ variable "frontend_bucket_regional_domain_name" {
   description = "Frontend bucket regional domain (the CloudFront S3 origin)."
   type        = string
 }
+
+variable "data_bucket_name" {
+  description = "Private S3 data bucket for opt-in product events."
+  type = string
+}

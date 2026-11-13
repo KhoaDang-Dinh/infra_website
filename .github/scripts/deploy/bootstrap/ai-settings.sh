@@ -100,7 +100,15 @@ resolve_ai_settings() {
   # model answers; the mock preview has nothing to send it to.
   if [ "$AI_DIAGRAM_CONTEXT" = on ] && [ "$live" = true ]; then context=true; fi
 
+  # Requires deployment flag and browser consent; off by default.
+  local product_analytics=false
+  case "$(tr '[:upper:]' '[:lower:]' <<<"${PRODUCT_ANALYTICS:-off}")" in
+    on|true) product_analytics=true ;;
+    off|false) ;;
+    *) echo "::error::PRODUCT_ANALYTICS must be on or off."; return 1 ;;
+  esac
   AI_SETTINGS=(
+    --from-literal=PRODUCT_ANALYTICS_ENABLED="$product_analytics"
     --from-literal=AI_CHAT_ENABLED="$chat"
     --from-literal=AI_GUEST_ENABLED="$guest"
     --from-literal=AI_DIAGRAM_CONTEXT_ENABLED="$context"

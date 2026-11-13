@@ -260,3 +260,39 @@ resource "aws_athena_workgroup" "traffic" {
     }
   }
 }
+
+# Product-event Glue table uses the existing Athena workgroup and database.
+# JsonSerDe accepts gzip-compressed newline-delimited JSON records.
+resource "aws_glue_catalog_table" "product_events" {
+  database_name = aws_glue_catalog_database.traffic.name
+  name          = "product_events"
+  table_type    = "EXTERNAL_TABLE"
+  parameters = {
+    "classification" = "json"
+    "projection.enabled" = "true"
+    "projection.dt.type" = "date"
+    "projection.dt.format" = "yyyy-MM-dd"
+    "projection.dt.range" = "2026-11-13,NOW"
+    "projection.dt.interval" = "1"
+    "projection.dt.interval.unit" = "DAYS"
+    "projection.hour.type" = "integer"
+    "projection.hour.range" = "0,23"
+    "projection.hour.digits" = "2"
+    "storage.location.template" = "s3://${var.data_bucket_name}/analytics/events/dt=$${dt}/hour=$${hour}/"
+  }
+  partition_keys { name = "dt" type = "string" }
+  partition_keys { name = "hour" type = "int" }
+  storage_descriptor {
+    location = "s3://${var.data_bucket_name}/analytics/events/"
+    input_format = "org.apache.hadoop.mapred.TextInputFormat"
+    output_format = "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat"
+    ser_de_info {
+      serialization_library = "org.openx.data.jsonserde.JsonSerDe"
+    }
+    columns { name = "schema_version" type = "int" }
+    columns { name = "received_at" type = "string" }
+    columns { name = "session_id" type = "string" }
+    columns { name = "event_id" type = "string" }
+    columns { name = "event_name" type = "string" }
+  }
+}

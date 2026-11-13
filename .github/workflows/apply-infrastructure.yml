@@ -468,6 +468,8 @@ jobs:
           # 0059: MCP sign-in for outside agents, in-chat approvals); unset = on
           # for dev, off for prod.
           AI_AGENTS: ${{ (inputs.target == 'prod' && vars.PROD_AI_AGENTS) || (inputs.target != 'prod' && vars.DEV_AI_AGENTS) || '' }}
+          # Explicit opt-in to enable event collection capability; default OFF.
+          PRODUCT_ANALYTICS: ${{ (inputs.target == 'prod' && vars.PROD_PRODUCT_ANALYTICS) || (inputs.target != 'prod' && vars.DEV_PRODUCT_ANALYTICS) || 'off' }}
           # API canary (section 2c of the script); the apply job checked them.
           API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
           API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
