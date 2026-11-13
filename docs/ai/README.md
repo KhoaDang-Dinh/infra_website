@@ -40,7 +40,33 @@ The Axoview backend accepts `AI_CHAT_ENABLED`, `AI_GUEST_ENABLED`, `AI_DIAGRAM_C
 
 ## Turning on live chat (Stage 2)
 1. Merge the Axoview phase 2 API (PR #39). Until the API has a model and a guardrail it reports `ai.liveChat: false` and the assistant keeps its mock preview, so the order does not matter.
-2. Set the repository variable `DEV_AI_NOVA_ENABLED=true` and run Apply infrastructure for dev. The plan adds the guardrail, its version, the API's Bedrock policy and three SSM parameters; the argocd job logs `AI assistant in dev: on, live Nova chat (...)` and restarts the API once.
+2. Set the repository variable `DEV_AI_NOVA_ENABLED=on` and run Apply infrastructure for dev. The plan adds the guardrail, its version, the API's Bedrock policy and three SSM parameters; the argocd job logs `AI assistant in dev: on, live Nova chat (...)` and restarts the API once.
 3. Check that the account has access to Amazon Nova Lite in the APAC regions (Bedrock console, Model access) and that a signed-in message gets an answer; a 503 with `AccessDenied` in the API log means model access or the IAM grant is missing.
 4. Prod stays off (`PROD_AI_NOVA_ENABLED` unset) until the privacy/retention sign-off and cost alarms in the checklist are done.
 
+
+
+## GitHub repository switches
+
+Set these under Settings → Secrets and variables → Actions → Variables.
+Use `on` or `off`. The workflow converts the three Terraform switches to
+booleans and also accepts existing `true`/`false` values. Unset Terraform
+switches default to off.
+
+| Feature | Dev variable | Prod variable | Enable value |
+|---|---|---|---|
+| Sign-in and workspaces | DEV_ACCOUNTS | PROD_ACCOUNTS | on |
+| Assistant UI | DEV_AI_ASSISTANT | PROD_AI_ASSISTANT | on |
+| Live Nova chat | DEV_AI_NOVA_ENABLED | PROD_AI_NOVA_ENABLED | on |
+| Page context and suggestions | DEV_AI_DIAGRAM_CONTEXT | PROD_AI_DIAGRAM_CONTEXT | on |
+| Workspace MCP and approved agent edits | DEV_AI_AGENTS | PROD_AI_AGENTS | on |
+| Public manual MCP | DEV_AI_MCP_DOCS | PROD_AI_MCP_DOCS | on |
+| Stronger-model routing (optional) | DEV_AI_MODEL_ROUTING_ENABLED | PROD_AI_MODEL_ROUTING_ENABLED | on |
+| Vector manual search (optional) | DEV_AI_DOCS_SEARCH_ENABLED | PROD_AI_DOCS_SEARCH_ENABLED | on |
+| Product analytics collection (optional, also requires browser consent) | DEV_PRODUCT_ANALYTICS | PROD_PRODUCT_ANALYTICS | on |
+
+Run Apply infrastructure with branch/target dev for development.
+Production uses branch main, target prod, and confirm_prod=PROD.
+An explicit ai_nova_enabled, ai_model_routing_enabled, or ai_docs_search_enabled
+in the S3 tfvars overrides the corresponding repository switch. Those Terraform
+inputs remain boolean true/false.

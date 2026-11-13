@@ -89,15 +89,15 @@ jobs:
       # (modules/cost/cost.tf); empty creates one.
       TF_VAR_cost_anomaly_monitor_arn: ${{ vars.COST_ANOMALY_MONITOR_ARN }}
       # Optional: Axoview AI chat with Bedrock Nova (modules/ai/ai.tf), per
-      # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is true.
-      TF_VAR_ai_nova_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_NOVA_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_NOVA_ENABLED) || 'false' }}
+      # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is on (legacy true is also accepted).
+      TF_VAR_ai_nova_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_NOVA_ENABLED == 'on' || vars.PROD_AI_NOVA_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_NOVA_ENABLED == 'on' || vars.DEV_AI_NOVA_ENABLED == 'true'))) && 'true' || 'false' }}
       # Optional: model routing for the assistant (Axoview ADR 0061): harder
       # messages go to Nova Pro. Needs AI_NOVA_ENABLED; off unless
-      # PROD_/DEV_AI_MODEL_ROUTING_ENABLED is true.
-      TF_VAR_ai_model_routing_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_MODEL_ROUTING_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_MODEL_ROUTING_ENABLED) || 'false' }}
+      # PROD_/DEV_AI_MODEL_ROUTING_ENABLED is on (legacy true is also accepted).
+      TF_VAR_ai_model_routing_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_MODEL_ROUTING_ENABLED == 'on' || vars.PROD_AI_MODEL_ROUTING_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_MODEL_ROUTING_ENABLED == 'on' || vars.DEV_AI_MODEL_ROUTING_ENABLED == 'true'))) && 'true' || 'false' }}
       # Optional: the user manual as an S3 Vectors index for the assistant and MCP
-      # (modules/ai/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is true.
-      TF_VAR_ai_docs_search_enabled: ${{ (inputs.target == 'prod' && vars.PROD_AI_DOCS_SEARCH_ENABLED) || (inputs.target != 'prod' && vars.DEV_AI_DOCS_SEARCH_ENABLED) || 'false' }}
+      # (modules/ai/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is on (legacy true is also accepted).
+      TF_VAR_ai_docs_search_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_DOCS_SEARCH_ENABLED == 'on' || vars.PROD_AI_DOCS_SEARCH_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_DOCS_SEARCH_ENABLED == 'on' || vars.DEV_AI_DOCS_SEARCH_ENABLED == 'true'))) && 'true' || 'false' }}
       # Optional (free key from infracost.io): prices the plan. Without it the
       # cost step is skipped.
       INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
