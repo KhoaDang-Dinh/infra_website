@@ -185,7 +185,7 @@ resource "aws_athena_named_query" "product" {
   for_each = {
     "product-feature-usage" = {
       description = "Observed events and browser sessions by feature and day."
-      sql = <<-SQL
+      sql         = <<-SQL
         SELECT dt, event_name, count(DISTINCT event_id) AS events,
                count(DISTINCT session_id) AS browser_sessions
         FROM product_events
@@ -195,7 +195,7 @@ resource "aws_athena_named_query" "product" {
     }
     "product-agent-adoption" = {
       description = "Successful AI messages and approved agent proposals per day."
-      sql = <<-SQL
+      sql         = <<-SQL
         SELECT dt,
           count(DISTINCT IF(event_name = 'ai_message_sent', event_id, NULL)) AS ai_messages,
           count(DISTINCT IF(event_name = 'agent_proposal_approved', event_id, NULL)) AS approved_proposals
@@ -205,9 +205,9 @@ resource "aws_athena_named_query" "product" {
       SQL
     }
   }
-  name = each.key
+  name        = each.key
   description = each.value.description
-  workgroup = aws_athena_workgroup.traffic.id
-  database = aws_glue_catalog_database.traffic.name
-  query = each.value.sql
+  workgroup   = aws_athena_workgroup.traffic.id
+  database    = aws_glue_catalog_database.traffic.name
+  query       = each.value.sql
 }
