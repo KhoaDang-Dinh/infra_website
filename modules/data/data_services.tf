@@ -70,7 +70,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
 resource "aws_s3_bucket_lifecycle_configuration" "product_analytics" {
   bucket = aws_s3_bucket.data.id
   rule {
-    id = "expire-product-events"
+    id     = "expire-product-events"
     status = "Enabled"
     filter { prefix = "analytics/events/" }
     expiration { days = 90 }
@@ -154,9 +154,9 @@ resource "aws_iam_role_policy" "app" {
         Resource = aws_s3_bucket.data.arn
       },
       {
-        Sid    = "PutProductAnalytics"
-        Effect = "Allow"
-        Action = ["s3:PutObject"]
+        Sid      = "PutProductAnalytics"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
         Resource = "${aws_s3_bucket.data.arn}/analytics/events/*"
       },
       {
