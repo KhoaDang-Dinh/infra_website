@@ -280,8 +280,14 @@ resource "aws_glue_catalog_table" "product_events" {
     "projection.hour.digits" = "2"
     "storage.location.template" = "s3://${var.data_bucket_name}/analytics/events/dt=$${dt}/hour=$${hour}/"
   }
-  partition_keys { name = "dt" type = "string" }
-  partition_keys { name = "hour" type = "int" }
+  partition_keys {
+    name = "dt"
+    type = "string"
+  }
+  partition_keys {
+    name = "hour"
+    type = "int"
+  }
   storage_descriptor {
     location = "s3://${var.data_bucket_name}/analytics/events/"
     input_format = "org.apache.hadoop.mapred.TextInputFormat"
@@ -289,10 +295,25 @@ resource "aws_glue_catalog_table" "product_events" {
     ser_de_info {
       serialization_library = "org.openx.data.jsonserde.JsonSerDe"
     }
-    columns { name = "schema_version" type = "int" }
-    columns { name = "received_at" type = "string" }
-    columns { name = "session_id" type = "string" }
-    columns { name = "event_id" type = "string" }
-    columns { name = "event_name" type = "string" }
+    columns {
+      name = "schema_version"
+      type = "int"
+    }
+    columns {
+      name = "received_at"
+      type = "string"
+    }
+    columns {
+      name = "session_id"
+      type = "string"
+    }
+    columns {
+      name = "event_id"
+      type = "string"
+    }
+    columns {
+      name = "event_name"
+      type = "string"
+    }
   }
 }
