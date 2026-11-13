@@ -268,17 +268,17 @@ resource "aws_glue_catalog_table" "product_events" {
   name          = "product_events"
   table_type    = "EXTERNAL_TABLE"
   parameters = {
-    "classification" = "json"
-    "projection.enabled" = "true"
-    "projection.dt.type" = "date"
-    "projection.dt.format" = "yyyy-MM-dd"
-    "projection.dt.range" = "2026-11-13,NOW"
-    "projection.dt.interval" = "1"
+    "classification"              = "json"
+    "projection.enabled"          = "true"
+    "projection.dt.type"          = "date"
+    "projection.dt.format"        = "yyyy-MM-dd"
+    "projection.dt.range"         = "2026-11-13,NOW"
+    "projection.dt.interval"      = "1"
     "projection.dt.interval.unit" = "DAYS"
-    "projection.hour.type" = "integer"
-    "projection.hour.range" = "0,23"
-    "projection.hour.digits" = "2"
-    "storage.location.template" = "s3://${var.data_bucket_name}/analytics/events/dt=$${dt}/hour=$${hour}/"
+    "projection.hour.type"        = "integer"
+    "projection.hour.range"       = "0,23"
+    "projection.hour.digits"      = "2"
+    "storage.location.template"   = "s3://${var.data_bucket_name}/analytics/events/dt=$${dt}/hour=$${hour}/"
   }
   partition_keys {
     name = "dt"
@@ -289,8 +289,8 @@ resource "aws_glue_catalog_table" "product_events" {
     type = "int"
   }
   storage_descriptor {
-    location = "s3://${var.data_bucket_name}/analytics/events/"
-    input_format = "org.apache.hadoop.mapred.TextInputFormat"
+    location      = "s3://${var.data_bucket_name}/analytics/events/"
+    input_format  = "org.apache.hadoop.mapred.TextInputFormat"
     output_format = "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat"
     ser_de_info {
       serialization_library = "org.openx.data.jsonserde.JsonSerDe"
