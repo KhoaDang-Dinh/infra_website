@@ -47,6 +47,8 @@ module "cluster" {
   node_max_size                  = var.node_max_size
   public_subnet_ids              = module.network.public_subnet_ids
   private_subnet_ids             = module.network.private_subnet_ids
+  azs                            = module.network.azs
+  zone_reserve_enabled           = var.environment == "prod"
   application_log_retention_days = var.application_log_retention_days
   platform_log_retention_days    = var.platform_log_retention_days
 }
