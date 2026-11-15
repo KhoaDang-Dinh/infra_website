@@ -70,7 +70,7 @@ runs:
         if [ "$COMPONENT" = "publisher" ]; then
           PARAMETERS_JSON="$(aws ssm get-parameters             --names               "$PREFIX/artifact_bucket"               "$PREFIX/ecr_repository"             --output json)"
         else
-          PARAMETERS_JSON="$(aws ssm get-parameters-by-path             --path "$PREFIX/"             --recursive             --output json)"
+          PARAMETERS_JSON="$(aws ssm get-parameters-by-path             --path "$PREFIX/"             --recursive --with-decryption             --output json)"
         fi
 
         value_for() {
@@ -91,6 +91,7 @@ runs:
             api_origin_domain) echo API_ORIGIN_DOMAIN ;;
             data_bucket) echo DATA_BUCKET ;;
             dynamodb_table) echo DYNAMODB_TABLE ;;
+            redis_url) echo REDIS_URL ;;
             cognito_user_pool_id) echo COGNITO_USER_POOL_ID ;;
             cognito_client_id) echo COGNITO_CLIENT_ID ;;
             cognito_issuer) echo COGNITO_ISSUER ;;
@@ -141,9 +142,10 @@ runs:
             api_load_balancer_arn_suffix canary_follow_latest \
             cognito_mobile_client_id cognito_mobile_redirect_uri \
             ai_bedrock_model_id ai_guardrail_id ai_guardrail_version ai_strong_model_id \
-            docs_vector_bucket docs_vector_index ai_embed_model_id; do
+            docs_vector_bucket docs_vector_index ai_embed_model_id redis_url; do
             value="$(value_for "$key")"
             if [ -n "$value" ] && [ "$value" != "null" ]; then
+              if [ "$key" = redis_url ]; then echo "::add-mask::$value"; fi
               echo "$(export_name_for "$key")=$value" >> "$GITHUB_ENV"
             fi
           done

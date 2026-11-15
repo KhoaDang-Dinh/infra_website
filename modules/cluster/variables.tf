@@ -65,3 +65,16 @@ variable "platform_log_retention_days" {
     error_message = "platform_log_retention_days must be one of 1, 3, 5, 7, 14, 30, 60, 90."
   }
 }
+
+variable "azs" {
+  description = "Availability zones of the private subnets, in the same order."
+  type        = list(string)
+  default     = []
+}
+
+variable "zone_reserve_enabled" {
+  description = "Keep one on-demand node pinned to each zone, so one zone can fail (prod)."
+  type        = bool
+  default     = false
+}
+

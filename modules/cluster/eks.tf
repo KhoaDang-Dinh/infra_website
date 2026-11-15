@@ -127,6 +127,42 @@ resource "aws_eks_node_group" "this" {
   ]
 }
 
+# Warm capacity anchored in each AZ (prod). The general group above spans
+# both zones but may place all its nodes in one; with one node pinned to each
+# zone, losing a zone always leaves schedulable capacity in the other. HPA
+# cannot create nodes, so that capacity must already exist. The general group
+# is kept, so adding these does not replace or drain the current nodes.
+resource "aws_eks_node_group" "zone_reserve" {
+  for_each        = var.zone_reserve_enabled ? { for i, az in var.azs : az => i } : {}
+  cluster_name    = aws_eks_cluster.this.name
+  node_group_name = "${var.name}-reserve-${each.key}"
+  node_role_arn   = aws_iam_role.eks_nodes.arn
+  subnet_ids      = [var.private_subnet_ids[each.value]]
+  instance_types  = var.node_instance_types
+  capacity_type   = "ON_DEMAND"
+
+  scaling_config {
+    min_size     = 1
+    desired_size = 1
+    max_size     = 3
+  }
+
+  update_config {
+    max_unavailable = 1
+  }
+
+  launch_template {
+    id      = aws_launch_template.nodes.id
+    version = aws_launch_template.nodes.latest_version
+  }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.eks_nodes_worker,
+    aws_iam_role_policy_attachment.eks_nodes_ecr,
+    aws_iam_role_policy_attachment.eks_nodes_cni,
+  ]
+}
+
 resource "aws_eks_addon" "pod_identity" {
   cluster_name = aws_eks_cluster.this.name
   addon_name   = "eks-pod-identity-agent"

@@ -80,6 +80,12 @@ spec:
             - configMapRef:
                 name: axoview-runtime-config
           env:
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: axoview-redis
+                  key: REDIS_URL
+                  optional: true
             - name: NODE_ENV
               value: production
             - name: BACKEND_PORT
@@ -167,3 +173,4 @@ spec:
   selector:
     matchLabels:
       app: axoview-api
+

@@ -10,6 +10,18 @@ kubectl create namespace "$APP_NS" --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace "$APP_NS" elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite >/dev/null
 
 RUNTIME_CHANGED=false
+# Redis (collaboration cache and pub/sub): a Secret, never the ConfigMap.
+# Compare only the secret's data; never print it.
+if [ -n "${REDIS_URL:-}" ]; then
+  REDIS_SECRET="$(kubectl -n "$APP_NS" create secret generic axoview-redis \
+    --from-literal=REDIS_URL="$REDIS_URL" --dry-run=client -o json)"
+  REDIS_LIVE="$(kubectl -n "$APP_NS" get secret axoview-redis -o json 2>/dev/null | jq -S '.data' || echo null)"
+  if [ "$(jq -S '.data' <<<"$REDIS_SECRET")" != "$REDIS_LIVE" ]; then
+    kubectl apply -f - <<<"$REDIS_SECRET" >/dev/null
+    RUNTIME_CHANGED=true
+  fi
+  unset REDIS_SECRET REDIS_LIVE
+fi
 if apply_configmap_if_changed axoview-runtime-config "$(kubectl -n "$APP_NS" create configmap axoview-runtime-config \
     --from-literal=PUBLIC_BASE_URL="$PUBLIC_BASE_URL" \
     --from-literal=AXOVIEW_DATA_BUCKET="$DATA_BUCKET" \
