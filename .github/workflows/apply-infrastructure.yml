@@ -468,6 +468,10 @@ jobs:
           # 0059: MCP sign-in for outside agents, in-chat approvals); unset = on
           # for dev, off for prod.
           AI_AGENTS: ${{ (inputs.target == 'prod' && vars.PROD_AI_AGENTS) || (inputs.target != 'prod' && vars.DEV_AI_AGENTS) || '' }}
+          # Optional: how long after the last edit a diagram is saved, in ms
+          # (250-30000, e.g. 1500 = 1.5 s); unset = 1.5 s. Read by the API and
+          # passed to the app (Axoview src/autosaveDelay.js).
+          AUTOSAVE_DELAY_MS: ${{ (inputs.target == 'prod' && vars.PROD_AUTOSAVE_DELAY_MS) || (inputs.target != 'prod' && vars.DEV_AUTOSAVE_DELAY_MS) || '' }}
           # Explicit opt-in to enable event collection capability; default OFF.
           PRODUCT_ANALYTICS: ${{ (inputs.target == 'prod' && vars.PROD_PRODUCT_ANALYTICS) || (inputs.target != 'prod' && vars.DEV_PRODUCT_ANALYTICS) || 'off' }}
           # API canary (section 2c of the script); the apply job checked them.

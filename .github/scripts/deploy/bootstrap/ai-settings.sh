@@ -107,7 +107,20 @@ resolve_ai_settings() {
     off|false) ;;
     *) echo "::error::PRODUCT_ANALYTICS must be on or off."; return 1 ;;
   esac
+  # How long after the last edit a diagram is saved, in ms (Axoview
+  # src/autosaveDelay.js): the API uses it for live-session snapshots and tells
+  # the app through /api/config. Unset = the app's default, 1.5 s. A value the
+  # API would ignore fails the deploy here instead of going unnoticed.
+  local autosave=()
+  if [ -n "${AUTOSAVE_DELAY_MS:-}" ]; then
+    if ! [[ "$AUTOSAVE_DELAY_MS" =~ ^[0-9]{1,5}$ ]] || [ "$AUTOSAVE_DELAY_MS" -lt 250 ] || [ "$AUTOSAVE_DELAY_MS" -gt 30000 ]; then
+      echo "::error::AUTOSAVE_DELAY_MS must be a whole number of milliseconds from 250 to 30000 (1500 = 1.5 s); got '$AUTOSAVE_DELAY_MS'."
+      return 1
+    fi
+    autosave=(--from-literal=AUTOSAVE_DELAY_MS="$((10#$AUTOSAVE_DELAY_MS))")
+  fi
   AI_SETTINGS=(
+    ${autosave[@]+"${autosave[@]}"}
     --from-literal=PRODUCT_ANALYTICS_ENABLED="$product_analytics"
     --from-literal=AI_CHAT_ENABLED="$chat"
     --from-literal=AI_GUEST_ENABLED="$guest"

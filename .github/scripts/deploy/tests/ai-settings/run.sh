@@ -16,7 +16,7 @@ check() {
   local name="$1" want_exit="$2" want="$3"; shift 4
   local out code got
   out="$(
-    unset AI_ASSISTANT AI_DIAGRAM_CONTEXT AI_MCP_DOCS AI_AGENTS AI_BEDROCK_MODEL_ID AI_BEDROCK_STRONG_MODEL_ID AI_GUARDRAIL_ID AI_GUARDRAIL_VERSION AI_DOCS_VECTOR_BUCKET AI_DOCS_VECTOR_INDEX AI_EMBED_MODEL_ID
+    unset AUTOSAVE_DELAY_MS AI_ASSISTANT AI_DIAGRAM_CONTEXT AI_MCP_DOCS AI_AGENTS AI_BEDROCK_MODEL_ID AI_BEDROCK_STRONG_MODEL_ID AI_GUARDRAIL_ID AI_GUARDRAIL_VERSION AI_DOCS_VECTOR_BUCKET AI_DOCS_VECTOR_INDEX AI_EMBED_MODEL_ID
     ACCOUNTS=on
     for assignment in "$@"; do export "${assignment?}"; done
     resolve_ai_settings || exit $?
@@ -40,6 +40,17 @@ check() {
     echo "FAIL $name: ${problems[*]}"; sed 's/^/     | /' <<<"$out"
   fi
 }
+
+# AUTOSAVE_DELAY_MS (GitHub DEV_/PROD_AUTOSAVE_DELAY_MS): passed on when set
+# and sane, absent when unset (the app's 1.5 s), and a bad value fails the deploy.
+check "autosave delay: unset, so the app's 1.5 s default" 0 "!AUTOSAVE_DELAY_MS" -- ENV_NAME=dev
+check "autosave delay: 1500 passed on" 0 "AUTOSAVE_DELAY_MS=1500" -- ENV_NAME=dev AUTOSAVE_DELAY_MS=1500
+check "autosave delay: 3000 in prod" 0 "AUTOSAVE_DELAY_MS=3000" -- ENV_NAME=prod AUTOSAVE_DELAY_MS=3000
+check "autosave delay: the range ends, and a leading zero read as decimal" 0 "AUTOSAVE_DELAY_MS=250" -- ENV_NAME=dev AUTOSAVE_DELAY_MS=0250
+check "autosave delay: 30000 is the most" 0 "AUTOSAVE_DELAY_MS=30000" -- ENV_NAME=dev AUTOSAVE_DELAY_MS=30000
+for bad in 1.5s 1.5 1500ms 249 30001 -1 abc 100000; do
+  check "autosave delay: '$bad' fails the deploy" 1 "" -- ENV_NAME=dev AUTOSAVE_DELAY_MS="$bad"
+done
 
 check "dev defaults, Nova off: mock preview, no page context, agents on without in-chat approvals" 0 \
   "AI_CHAT_ENABLED=true AI_GUEST_ENABLED=false AI_DIAGRAM_CONTEXT_ENABLED=false AI_MCP_ENABLED=true AI_RAG_ENABLED=false AI_AGENT_WRITE_ENABLED=false" \
