@@ -35,7 +35,8 @@ module "environment" {
   public_subnet_cidrs  = ["10.50.0.0/24", "10.50.1.0/24"]
   private_subnet_cidrs = ["10.50.10.0/24", "10.50.11.0/24"]
 
-  node_instance_types = ["t3.medium"]
+  node_instance_types = var.node_instance_types
+  node_ami_type       = var.node_ami_type
   node_capacity_type  = "ON_DEMAND"
   node_min_size       = 2
   node_desired_size   = 2

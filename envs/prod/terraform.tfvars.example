@@ -5,3 +5,7 @@ ecr_repository_name  = "axoview-backend"
 
 # Production should receive a SHA already verified in dev.
 release_sha = ""
+
+# Optional EKS overrides. Set both to retain the existing x86_64 configuration.
+# node_instance_types = ["t3.medium"]
+# node_ami_type       = null

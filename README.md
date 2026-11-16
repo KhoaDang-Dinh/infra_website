@@ -48,6 +48,28 @@ Dev is IP-restricted at CloudFront with WAF. Prod is public at the edge and will
 
 Dev and prod have separate VPCs, EKS clusters, frontend buckets, data buckets, DynamoDB tables, Cognito pools/clients, ALBs, CloudFront distributions, and Terraform state.
 
+### EKS instance types
+
+Dev and prod default to `t4g.medium` (Graviton) and the
+`AL2023_ARM_64_STANDARD` EKS AMI. Override `node_instance_types` in
+`<TF_CONFIG_S3_URI>/dev.tfvars` or `<TF_CONFIG_S3_URI>/prod.tfvars`
+for the environment you want to change. All types within a node group
+must use the same architecture. For x86_64, also override `node_ami_type`.
+
+To keep existing x86_64 capacity while the Axoview images are amd64-only:
+
+```hcl
+node_instance_types = ["t3.medium"]
+node_ami_type       = null # Keep the EKS default AMI selection used by existing nodes.
+```
+
+Before switching an existing environment to Graviton, verify that the
+deployed Axoview images and Kubernetes workloads support `linux/arm64`.
+A switch replaces the affected EKS node groups. Use **Apply infrastructure**
+with `migration_mode=plan-only` to review the replacements before authorizing
+them through the existing migration guard. Plan for possible downtime during
+the node group replacement.
+
 ## Immutable release model
 
 ```text

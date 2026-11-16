@@ -103,6 +103,7 @@ resource "aws_eks_node_group" "this" {
   node_role_arn   = aws_iam_role.eks_nodes.arn
   subnet_ids      = aws_subnet.private[*].id
   instance_types  = var.node_instance_types
+  ami_type        = var.node_ami_type
   capacity_type   = var.node_capacity_type
 
   scaling_config {
