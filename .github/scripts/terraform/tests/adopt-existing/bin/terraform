@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Stub: `plan` succeeds; `show -json` prints the fixture plan, with every
+# address in adopted_existing.tf marked as imported, and the cluster's name
+# known to its add-on once the cluster is imported (as in a real second plan).
+set -euo pipefail
+case "$1" in
+  plan) echo "plan $*" >>"$CALLS"; exit 0 ;;
+  show)
+    imported='[]'
+    [ -f adopted_existing.tf ] && imported="$(sed -n 's/^  to = //p' adopted_existing.tf | jq -R . | jq -sc .)"
+    jq --argjson imported "$imported" '
+      .resource_changes |= map(
+        if (.address as $a | $imported | index($a)) then .change.importing = {id: "x"} | .change.actions = ["no-op"] else . end)
+      | if ($imported | index("module.environment.module.cluster.aws_eks_cluster.this")) then
+          .resource_changes |= map(if .change.after_unknown.cluster_name then
+            .change.after.cluster_name = "axoview-dev" | .change.after_unknown.cluster_name = false else . end)
+        else . end' "$FIXTURE"
+    ;;
+  *) echo "unexpected terraform $*" >&2; exit 2 ;;
+esac

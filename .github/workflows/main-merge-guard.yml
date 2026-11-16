@@ -1,7 +1,7 @@
 name: Main merge guard
 
 # Only dev, fix/*, hotfix/* and promote/prod-* may be merged into main
-# (.github/scripts/check-main-source.sh). GitHub cannot make this check
+# (.github/scripts/release/check-main-source.sh). GitHub cannot make this check
 # required on a free private repository, so it warns on the pull request; the
 # prod deploy workflows run the same check on main's head and refuse to deploy
 # anything else.
@@ -27,4 +27,4 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
-        run: bash .github/scripts/check-main-source.sh branch "$HEAD_REF" "$HEAD_REPO" "$BASE_REPO"
+        run: bash .github/scripts/release/check-main-source.sh branch "$HEAD_REF" "$HEAD_REPO" "$BASE_REPO"

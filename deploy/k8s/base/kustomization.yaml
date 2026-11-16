@@ -2,7 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 # The namespace and the axoview-runtime-config and axoview-frontend-config
-# ConfigMaps are created by .github/scripts/argocd-bootstrap.sh from Terraform's
+# ConfigMaps are created by .github/scripts/deploy/argocd-bootstrap.sh from Terraform's
 # SSM outputs, not from Git: their values change whenever an environment is
 # destroyed and rebuilt.
 #
@@ -15,6 +15,7 @@ resources:
   - workload.yaml
   - smoke-test.yaml
   - frontend-publish.yaml
+  - docs-index.yaml
   - release-report.yaml
 
 # The release reporter's script (release-report.py), mounted by its hooks.

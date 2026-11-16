@@ -63,16 +63,13 @@ Production must consume the same immutable SHA/digest tested in dev.
 
 ## Terraform layout
 
-- `bootstrap/artifacts`: cross-environment artifact S3, ECR, GitHub OIDC publisher role.
-- `modules/platform`: VPC, EKS, per-environment S3/DynamoDB, Cognito, app Pod Identity.
-- `modules/edge`: private frontend S3, CloudFront, viewer ACM, public Route 53 aliases.
-- `environments/dev/platform`: dev VPC/EKS/data/auth. One NAT gateway for cost.
-- `environments/prod/platform`: production VPC/EKS/data/auth. NAT per AZ.
-- `environments/dev/edge`: `dev.<domain>`.
-- `environments/prod/edge`: apex `<domain>`.
-- `deploy/k8s`: Axoview workload and ALB ingress templates.
+- `envs/bootstrap/state`, `envs/bootstrap/artifacts`: state bucket; cross-environment artifact S3, ECR, GitHub OIDC roles.
+- `envs/global/dns`: the Route 53 hosted zone.
+- `envs/dev`, `envs/prod`: one root (and state) per environment. Only settings differ: dev runs one NAT gateway and Spot nodes at `dev.<domain>`; prod a NAT per AZ at the apex `<domain>`.
+- `modules/environment`: what both call. It composes one environment from the functional modules: `network`, `cluster` (EKS), `data` (S3, DynamoDB, app Pod Identity), `edge` (ALB, CloudFront, WAF, ACM, Route 53), `gitops`, `identity` (Cognito), `ai`, `observability`, `cost`.
+- `deploy/k8s`: Axoview workload, synced by Argo CD.
 
-Platform and edge are separate Terraform roots intentionally. The API/ALB origin must exist before CloudFront can use its DNS name.
+The ALB and CloudFront live in one root: the module graph orders them (the ALB origin exists before CloudFront uses its DNS name), so no second apply is needed.
 
 ## Network model
 

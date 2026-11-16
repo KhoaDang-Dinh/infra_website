@@ -1,0 +1,1 @@
+{"spec":{"source":{"kustomize":{"images":["a","b"]}}},"status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"},"operationState":{"phase":"Succeeded","finishedAt":"2099-01-01T00:00:00Z"},"summary":{"images":["r/axoview-backend:master-abc","r/axoview-frontend:master-abc"]}}}

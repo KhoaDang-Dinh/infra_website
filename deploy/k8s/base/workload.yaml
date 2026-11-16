@@ -13,7 +13,7 @@
 # Keep this directory free of Ingress, LoadBalancer Services and
 # PersistentVolumeClaims. Those make controllers create AWS resources that
 # Terraform does not track and that would block the VPC from being destroyed;
-# .github/scripts/check-k8s-manifests.sh fails the deploy if any appear.
+# .github/scripts/deploy/check-k8s-manifests.sh fails the deploy if any appear.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -80,6 +80,12 @@ spec:
             - configMapRef:
                 name: axoview-runtime-config
           env:
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: axoview-redis
+                  key: REDIS_URL
+                  optional: true
             - name: NODE_ENV
               value: production
             - name: BACKEND_PORT
@@ -167,3 +173,4 @@ spec:
   selector:
     matchLabels:
       app: axoview-api
+

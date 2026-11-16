@@ -1,3 +1,5 @@
+# Validation of each input lives in the module that uses it (modules/<function>).
+
 variable "project_name" {
   type    = string
   default = "axoview"
@@ -6,10 +8,6 @@ variable "project_name" {
 variable "environment" {
   type = string
 
-  validation {
-    condition     = contains(["dev", "prod"], var.environment)
-    error_message = "environment must be dev or prod."
-  }
 }
 
 variable "aws_region" {
@@ -33,19 +31,11 @@ variable "vpc_cidr" {
 variable "public_subnet_cidrs" {
   type = list(string)
 
-  validation {
-    condition     = length(var.public_subnet_cidrs) == 2
-    error_message = "Exactly two public subnet CIDRs are required."
-  }
 }
 
 variable "private_subnet_cidrs" {
   type = list(string)
 
-  validation {
-    condition     = length(var.private_subnet_cidrs) == 2
-    error_message = "Exactly two private subnet CIDRs are required."
-  }
 }
 
 variable "node_instance_types" {
@@ -107,10 +97,6 @@ variable "viewer_access_control" {
   type        = string
   default     = "NONE"
 
-  validation {
-    condition     = contains(["NONE", "ON", "OFF"], var.viewer_access_control)
-    error_message = "viewer_access_control must be NONE, ON or OFF."
-  }
 }
 
 variable "viewer_allowed_ipv4_cidrs" {
@@ -130,10 +116,6 @@ variable "api_canary_weight" {
   type        = number
   default     = 0
 
-  validation {
-    condition     = var.api_canary_weight >= 0 && var.api_canary_weight <= 100 && floor(var.api_canary_weight) == var.api_canary_weight
-    error_message = "api_canary_weight must be a whole number from 0 to 100."
-  }
 }
 
 variable "nat_gateway_per_az" {
@@ -159,8 +141,86 @@ variable "mobile_app_scheme" {
   type        = string
   default     = ""
 
-  validation {
-    condition     = var.mobile_app_scheme == "" || (can(regex("^[a-z][a-z0-9+.-]{1,31}$", var.mobile_app_scheme)) && !contains(["http", "https", "javascript", "data", "file"], var.mobile_app_scheme))
-    error_message = "mobile_app_scheme must be a lower-case URL scheme such as axoview, and not http(s), javascript, data or file."
-  }
+}
+
+variable "ai_nova_enabled" {
+  description = "Axoview AI chat with Amazon Bedrock Nova (ai.tf): a guardrail, the API's Bedrock grant and its model settings. Off by default; the app keeps its mock preview until this is on."
+  type        = bool
+  default     = false
+}
+
+variable "ai_model_id" {
+  description = "Nova text model for AI chat: amazon.nova-{micro,lite,pro}-v1:0 or its cross-region inference profile. ap-southeast-1 has no in-region Nova Lite, so the default is the APAC profile."
+  type        = string
+  default     = "apac.amazon.nova-lite-v1:0"
+
+}
+
+variable "ai_model_routing_enabled" {
+  description = "Model routing for the assistant (Axoview ADR 0061): the API may send harder messages to ai_strong_model_id. Needs ai_nova_enabled. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "ai_strong_model_id" {
+  description = "The stronger Nova text model for model routing, called the same way as ai_model_id."
+  type        = string
+  default     = "apac.amazon.nova-pro-v1:0"
+}
+
+variable "application_log_retention_days" {
+  description = "Days CloudWatch keeps the cluster's application logs (API, Argo CD, jobs). One of CloudWatch's allowed values."
+  type        = number
+  default     = 30
+
+}
+
+variable "platform_log_retention_days" {
+  description = "Days CloudWatch keeps the cluster's node, data-plane and performance log events (metrics derived from them are kept by CloudWatch Metrics regardless)."
+  type        = number
+  default     = 7
+
+}
+
+variable "synthetic_checks_enabled" {
+  description = "Route 53 health checks of the public site (app shell and /api/config) with alarms. Unreachable from outside while the dev WAF allowlist is ON, so leave it off there."
+  type        = bool
+  default     = false
+}
+
+variable "cost_controls_enabled" {
+  description = "Account-wide AWS Budgets and Cost Anomaly Detection (cost.tf). Dev and prod share one AWS account, so enable this in one environment only (prod)."
+  type        = bool
+  default     = false
+}
+
+variable "monthly_budget_usd" {
+  description = "Account-wide monthly cost budget in USD (cost.tf): email at 80% of actual and 100% of forecast."
+  type        = number
+  default     = 600
+}
+
+variable "bedrock_monthly_budget_usd" {
+  description = "Monthly budget in USD for Amazon Bedrock alone (AI chat, guardrail, embeddings): email at 50% and 100% of actual."
+  type        = number
+  default     = 25
+}
+
+variable "cost_anomaly_monitor_arn" {
+  description = "Existing Cost Anomaly Detection monitor to subscribe to. Empty: create an AWS-services monitor. An account can hold only one services monitor, so set this if the account already has one (Cost Explorer > Cost Anomaly Detection)."
+  type        = string
+  default     = ""
+}
+
+variable "ai_docs_search_enabled" {
+  description = "Public docs search (docs_search.tf): an S3 Vectors index of the Axoview user manual, the docs-index Job's role and the API's query grant. Off by default; the API then searches the manual by keyword only."
+  type        = bool
+  default     = false
+}
+
+variable "ai_embed_model_id" {
+  description = "Embedding model for docs search. Cohere Embed v3 (1024 dimensions, the index's size); multilingual by default so questions in the app's other languages match the English manual. Titan Text Embeddings V2 is not offered in ap-southeast-1."
+  type        = string
+  default     = "cohere.embed-multilingual-v3"
+
 }

@@ -1,5 +1,5 @@
 # Helm values for the argocd-image-updater chart, installed in the dev cluster
-# only by .github/scripts/argocd-bootstrap.sh (chart version pinned there).
+# only by .github/scripts/deploy/argocd-bootstrap.sh (chart version pinned there).
 # The ECR registry entry and its login script depend on the account and
 # region, so the bootstrap script adds them at install time.
 #

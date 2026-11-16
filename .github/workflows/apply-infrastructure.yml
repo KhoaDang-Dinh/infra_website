@@ -30,6 +30,14 @@ on:
         required: false
         default: ""
         type: string
+      existing_resources:
+        description: "Resources already in AWS but not in state. adopt-safe: reuse those Terraform can fully manage, stop on the rest. replace-unsafe: also delete the rest (IAM roles with unknown policies) so this apply recreates them"
+        required: false
+        default: adopt-safe
+        type: choice
+        options:
+          - adopt-safe
+          - replace-unsafe
       api_canary_image:
         description: "Canary: backend tag for one canary API pod (prod: master-<full sha>). Deploy at weight 0; leave empty to keep it"
         required: false
@@ -69,13 +77,27 @@ jobs:
       # Migration control: plan-guard.sh, canary-precheck.sh, the listener weight.
       MIGRATION_MODE: ${{ inputs.migration_mode || 'safe' }}
       ALLOW_REPLACE: ${{ inputs.allow_replace }}
+      EXISTING_RESOURCES: ${{ inputs.existing_resources || 'adopt-safe' }}
       API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
       API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || 'keep' }}
       # Manual mode (dev): keep means 0. Follow-latest (prod) ignores this and
-      # reads the stored weight (modules/environment/canary.tf).
+      # reads the stored weight (modules/edge/canary_weight.tf).
       TF_VAR_api_canary_weight: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
-      # Optional: where the CloudWatch alarms email (modules/environment/alarms.tf).
+      # Optional: where the CloudWatch alarms email (modules/observability/alarms.tf).
       TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      # Optional (prod): reuse the account's existing cost anomaly monitor
+      # (modules/cost/cost.tf); empty creates one.
+      TF_VAR_cost_anomaly_monitor_arn: ${{ vars.COST_ANOMALY_MONITOR_ARN }}
+      # Optional: Axoview AI chat with Bedrock Nova (modules/ai/ai.tf), per
+      # environment; off unless PROD_/DEV_AI_NOVA_ENABLED is on (legacy true is also accepted).
+      TF_VAR_ai_nova_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_NOVA_ENABLED == 'on' || vars.PROD_AI_NOVA_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_NOVA_ENABLED == 'on' || vars.DEV_AI_NOVA_ENABLED == 'true'))) && 'true' || 'false' }}
+      # Optional: model routing for the assistant (Axoview ADR 0061): harder
+      # messages go to Nova Pro. Needs AI_NOVA_ENABLED; off unless
+      # PROD_/DEV_AI_MODEL_ROUTING_ENABLED is on (legacy true is also accepted).
+      TF_VAR_ai_model_routing_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_MODEL_ROUTING_ENABLED == 'on' || vars.PROD_AI_MODEL_ROUTING_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_MODEL_ROUTING_ENABLED == 'on' || vars.DEV_AI_MODEL_ROUTING_ENABLED == 'true'))) && 'true' || 'false' }}
+      # Optional: the user manual as an S3 Vectors index for the assistant and MCP
+      # (modules/ai/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is on (legacy true is also accepted).
+      TF_VAR_ai_docs_search_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_DOCS_SEARCH_ENABLED == 'on' || vars.PROD_AI_DOCS_SEARCH_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_DOCS_SEARCH_ENABLED == 'on' || vars.DEV_AI_DOCS_SEARCH_ENABLED == 'true'))) && 'true' || 'false' }}
       # Optional (free key from infracost.io): prices the plan. Without it the
       # cost step is skipped.
       INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
@@ -171,18 +193,18 @@ jobs:
       - uses: actions/checkout@v4
 
       # Only dev, fix/*, hotfix/* and promote/prod-* may reach prod
-      # (.github/scripts/check-main-source.sh). GitHub cannot require the pull
+      # (.github/scripts/release/check-main-source.sh). GitHub cannot require the pull
       # request check on this plan, so prod deploys enforce it here.
       - name: Check main came from an allowed branch
         if: inputs.target == 'prod'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/check-main-source.sh commit "$GITHUB_SHA"
+        run: bash .github/scripts/release/check-main-source.sh commit "$GITHUB_SHA"
 
       - name: Ensure official AWS CLI v2
         shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
+        run: bash .github/scripts/tools/ensure-awscli-v2.sh
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -198,7 +220,7 @@ jobs:
           # (Google sign-in); when unset, whatever is stored there is kept.
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        run: bash .github/scripts/foundation.sh apply
+        run: bash .github/scripts/terraform/foundation.sh apply
 
       - name: Discover bootstrap contract from SSM
         id: stack
@@ -296,37 +318,41 @@ jobs:
       - name: Set deployment role
         run: echo "TF_VAR_deployment_role_arn=${{ steps.stack.outputs.deploy_role }}" >> "$GITHUB_ENV"
 
-      # Imports resources that exist in AWS but not in this state (e.g. a Google
-      # identity provider added in the Cognito console), so plan updates them
-      # instead of failing to create them. A no-op once they are in state.
-      - name: Adopt existing resources into state
-        working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/adopt-existing.sh"
-
       # Ordering fixes Terraform cannot express (e.g. move the ALB listener to
       # the pod target group before the old group is deleted). No-op when done.
       # They change AWS, so plan-only skips them.
       - name: Pre-apply migrations
         if: env.MIGRATION_MODE != 'plan-only'
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/pre-apply-migrations.sh"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/pre-apply-migrations.sh"
+
+      # Resources this plan would create that already exist in AWS (leftovers
+      # of an interrupted apply or a lost state, log groups kept by a destroy,
+      # things made in the console). Reused through import blocks the plan
+      # reads (adopted_existing.tf) when Terraform can then manage all of
+      # them; otherwise the run stops, or with existing_resources=
+      # replace-unsafe deletes them first. AWS lookup errors stop the run.
+      # Plan-only reports and changes nothing.
+      - name: Adopt existing resources
+        working-directory: ${{ steps.stack.outputs.dir }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/adopt-existing.sh"
 
       # A new canary image only at weight 0; weight above 0 only with a healthy
       # canary in the ALB (docs/breaking-changes.md).
       - name: Check canary inputs
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/canary-precheck.sh"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/release/canary-precheck.sh"
 
       - name: Terraform plan
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" plan -out=tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform/terraform-run.sh" plan -out=tfplan
 
       # Refuses deletes and replacements of protected resources unless
       # migration_mode allows them; reports them in plan-only.
       - name: Migration guard
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/plan-guard.sh" tfplan
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/plan-guard.sh" tfplan
 
       - name: Set up Infracost
         if: env.INFRACOST_API_KEY != ''
@@ -340,14 +366,14 @@ jobs:
         if: env.INFRACOST_API_KEY != ''
         continue-on-error: true
         working-directory: ${{ steps.stack.outputs.dir }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/plan-cost.sh" tfplan
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform/plan-cost.sh" tfplan
 
       - name: Terraform apply
         id: apply
         if: env.MIGRATION_MODE != 'plan-only'
         working-directory: ${{ steps.stack.outputs.dir }}
         run: |
-          "$GITHUB_WORKSPACE/.github/scripts/terraform-run.sh" apply -auto-approve tfplan
+          "$GITHUB_WORKSPACE/.github/scripts/terraform/terraform-run.sh" apply -auto-approve tfplan
           echo "applied=true" >> "$GITHUB_OUTPUT"
 
       # The bundle Argo CD deploys (deploy/k8s for this target, OCI in ECR), so
@@ -357,12 +383,14 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
-        run: bash .github/scripts/publish-deploy-bundle.sh "$TARGET"
+        run: bash .github/scripts/deploy/publish-deploy-bundle.sh "$TARGET"
 
       # Record exactly which inputs this apply used, read from the plan itself.
       # Destroy workflows fall back to it when there is no <target>.tfvars.
+      # Runs whenever Terraform applied, even if publishing the bundle failed:
+      # these are the inputs now in the state, which a destroy reads.
       - name: Save applied Terraform config to S3
-        if: ${{ env.TF_CONFIG_S3_URI != '' && steps.apply.outputs.applied == 'true' }}
+        if: ${{ !cancelled() && env.TF_CONFIG_S3_URI != '' && steps.apply.outputs.applied == 'true' }}
         working-directory: ${{ steps.stack.outputs.dir }}
         shell: bash
         env:
@@ -378,7 +406,7 @@ jobs:
           printf -- '- Applied inputs saved to `%s`\n' "$DEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Outputs
-        if: steps.apply.outputs.applied == 'true'
+        if: ${{ !cancelled() && steps.apply.outputs.applied == 'true' }}
         working-directory: ${{ steps.stack.outputs.dir }}
         run: terraform output
 
@@ -423,13 +451,31 @@ jobs:
           GIT_BRANCH: ${{ github.ref_name }}
           # Optional on/off override for Cognito sign-in and cloud workspaces;
           # unset = on for dev, off for prod (argocd-bootstrap.sh).
-          ACCOUNTS: ${{ inputs.target == 'prod' && vars.PROD_ACCOUNTS || vars.DEV_ACCOUNTS }}
+          # (target == prod && PROD_X) || (target != prod && DEV_X): an unset PROD_X
+          # stays unset instead of falling through to the dev value.
+          ACCOUNTS: ${{ (inputs.target == 'prod' && vars.PROD_ACCOUNTS) || (inputs.target != 'prod' && vars.DEV_ACCOUNTS) || '' }}
+          # Optional on/guests/off for the AI assistant; unset = on for dev,
+          # off for prod (argocd-bootstrap.sh).
+          AI_ASSISTANT: ${{ (inputs.target == 'prod' && vars.PROD_AI_ASSISTANT) || (inputs.target != 'prod' && vars.DEV_AI_ASSISTANT) || '' }}
+          # Optional on/off for "Include this page" (the assistant suggests
+          # changes to the open page); unset = on for dev, off for prod. Needs
+          # live Nova chat (PROD_/DEV_AI_NOVA_ENABLED).
+          AI_DIAGRAM_CONTEXT: ${{ (inputs.target == 'prod' && vars.PROD_AI_DIAGRAM_CONTEXT) || (inputs.target != 'prod' && vars.DEV_AI_DIAGRAM_CONTEXT) || '' }}
+          # Optional on/off for the public, read-only MCP endpoint serving the user
+          # manual (/api/mcp); unset = on for dev, off for prod.
+          AI_MCP_DOCS: ${{ (inputs.target == 'prod' && vars.PROD_AI_MCP_DOCS) || (inputs.target != 'prod' && vars.DEV_AI_MCP_DOCS) || '' }}
+          # Optional on/off for AI agents working as their person (Axoview ADR
+          # 0059: MCP sign-in for outside agents, in-chat approvals); unset = on
+          # for dev, off for prod.
+          AI_AGENTS: ${{ (inputs.target == 'prod' && vars.PROD_AI_AGENTS) || (inputs.target != 'prod' && vars.DEV_AI_AGENTS) || '' }}
+          # Explicit opt-in to enable event collection capability; default OFF.
+          PRODUCT_ANALYTICS: ${{ (inputs.target == 'prod' && vars.PROD_PRODUCT_ANALYTICS) || (inputs.target != 'prod' && vars.DEV_PRODUCT_ANALYTICS) || 'off' }}
           # API canary (section 2c of the script); the apply job checked them.
           API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
           API_CANARY_WEIGHT: ${{ (inputs.api_canary_weight == '' || inputs.api_canary_weight == 'keep') && '0' || inputs.api_canary_weight }}
         # No keys: Argo CD pulls its bundle from ECR with a token minted in the
         # cluster through Pod Identity, and Image Updater writes to Argo CD.
-        run: .github/scripts/argocd-bootstrap.sh
+        run: .github/scripts/deploy/argocd-bootstrap.sh
 
       - name: Show Argo CD state and container inventory
         if: ${{ always() }}

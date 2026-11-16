@@ -14,7 +14,7 @@ on:
       - main
     paths:
       - "deploy/k8s/**"
-      - ".github/scripts/publish-deploy-bundle.sh"
+      - ".github/scripts/deploy/publish-deploy-bundle.sh"
   workflow_dispatch:
 
 permissions:
@@ -45,18 +45,18 @@ jobs:
       - uses: actions/checkout@v4
 
       # Only dev, fix/*, hotfix/* and promote/prod-* may reach prod
-      # (.github/scripts/check-main-source.sh). GitHub cannot require the pull
+      # (.github/scripts/release/check-main-source.sh). GitHub cannot require the pull
       # request check on this plan, so prod deploys enforce it here.
       - name: Check main came from an allowed branch
         if: steps.env.outputs.name == 'prod'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/check-main-source.sh commit "$GITHUB_SHA"
+        run: bash .github/scripts/release/check-main-source.sh commit "$GITHUB_SHA"
 
       - name: Ensure official AWS CLI v2
         shell: bash
-        run: bash .github/scripts/ensure-awscli-v2.sh
+        run: bash .github/scripts/tools/ensure-awscli-v2.sh
 
       # Runs with the EC2 instance profile, before any OIDC role is assumed.
       - name: Discover the Terraform role from SSM
@@ -77,4 +77,4 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Publish the bundle
-        run: bash .github/scripts/publish-deploy-bundle.sh "${{ steps.env.outputs.name }}"
+        run: bash .github/scripts/deploy/publish-deploy-bundle.sh "${{ steps.env.outputs.name }}"

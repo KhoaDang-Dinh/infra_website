@@ -50,13 +50,17 @@ module "environment" {
   node_desired_size   = 2
   node_max_size       = 3
 
-  artifact_bucket_name = var.artifact_bucket_name
-  ecr_repository_name  = var.ecr_repository_name
-  release_sha          = var.release_sha
-  kubernetes_version   = var.kubernetes_version
-  api_canary_weight    = var.api_canary_weight
-  alert_email          = var.alert_email
-  mobile_app_scheme    = "axoview-dev" # mobile app sign-in returns to axoview-dev://auth/callback
+  artifact_bucket_name     = var.artifact_bucket_name
+  ecr_repository_name      = var.ecr_repository_name
+  release_sha              = var.release_sha
+  kubernetes_version       = var.kubernetes_version
+  api_canary_weight        = var.api_canary_weight
+  alert_email              = var.alert_email
+  ai_nova_enabled          = var.ai_nova_enabled
+  ai_model_routing_enabled = var.ai_model_routing_enabled
+  ai_docs_search_enabled   = var.ai_docs_search_enabled
+  synthetic_checks_enabled = !local.access_control_on # health checkers cannot pass the dev WAF allowlist
+  mobile_app_scheme        = "axoview-dev"            # mobile app sign-in returns to axoview-dev://auth/callback
 
   nat_gateway_enabled       = true
   viewer_access_control     = local.access_control_on ? "ON" : "OFF"

@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - "**/*.tf"
+      - "**/*.tftest.hcl"
       - ".github/workflows/terraform-check.yml"
   workflow_dispatch:
 
@@ -36,8 +37,8 @@ jobs:
       fail-fast: false
       matrix:
         root:
-          - bootstrap/artifacts
-          - global/dns
+          - envs/bootstrap/artifacts
+          - envs/global/dns
           - envs/dev
           - envs/prod
 
@@ -52,3 +53,34 @@ jobs:
       - name: Terraform validate
         working-directory: ${{ matrix.root }}
         run: terraform validate
+
+  # terraform test against mocked AWS (modules/<module>/tests): what a module
+  # plans for a given set of variables, e.g. the AI grants in modules/ai, and
+  # what the whole environment publishes (modules/environment). Every module
+  # with a tests/ directory runs. Run with OpenTofu, the version these tests
+  # are written and checked with.
+  module-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.10.6
+
+      - name: Module tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=()
+          for dir in modules/*/tests; do
+            module="$(dirname "$dir")"
+            echo "::group::$module"
+            if ! (cd "$module" && tofu init -backend=false -input=false >/dev/null && tofu test); then
+              failed+=("$module")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Module tests failed: ${failed[*]}"
+            exit 1
+          fi

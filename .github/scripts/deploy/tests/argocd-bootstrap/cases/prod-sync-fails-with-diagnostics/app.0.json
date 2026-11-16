@@ -1,0 +1,1 @@
+{"metadata":{"annotations":{"argocd.argoproj.io/refresh":"normal"}},"spec":{"source":{"kustomize":{"images":["a","b"]}}},"status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"},"operationState":{"phase":"Succeeded","finishedAt":"2026-10-20T00:00:00Z"}}}

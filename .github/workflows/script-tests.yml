@@ -1,0 +1,72 @@
+name: Script tests
+
+# The deploy scripts run only inside Apply infrastructure, against a real cluster,
+# so a mistake used to surface mid-deploy. This checks them on the PR instead:
+#   - shellcheck (warnings and errors) on every script; argocd-bootstrap.sh is
+#     checked with its deploy/bootstrap/ stages as one program (-x),
+#   - the Argo CD bootstrap tests: Application creation and the sync wait, with
+#     stubbed kubectl and aws (.github/scripts/deploy/tests/argocd-bootstrap),
+#   - which AI_* flags the API gets per environment (deploy/tests/ai-settings),
+#   - the state address helpers (terraform/tests/state-lib),
+#   - reuse of resources that exist outside state (terraform/tests/adopt-existing),
+#   - the canary-abort Lambda's unit tests,
+#   - the release reporter's unit tests (deploy/k8s/base/release-report.py).
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths:
+      - ".github/scripts/**"
+      - "modules/*/lambda/**"
+      - "deploy/k8s/base/release-report.py"
+      - ".github/workflows/script-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The kubectl stub renders the Application manifest with PyYAML.
+      - run: python -m pip install pyyaml==6.0.2
+
+      - name: shellcheck
+        run: |
+          set -euo pipefail
+          # deploy/bootstrap/ stages read the entry script's variables: they
+          # are checked through argocd-bootstrap.sh, not on their own.
+          git ls-files -z '.github/scripts/*.sh' '.github/scripts/*/tests/*/bin/*' \
+              ':(exclude).github/scripts/deploy/bootstrap/*' \
+            | xargs -0 shellcheck --severity=warning -x -P SCRIPTDIR
+
+      - name: Argo CD bootstrap tests
+        run: .github/scripts/deploy/tests/argocd-bootstrap/run.sh
+
+      - name: AI settings tests
+        run: .github/scripts/deploy/tests/ai-settings/run.sh
+
+      - name: Deploy bundle ORAS install tests
+        run: .github/scripts/deploy/tests/publish-deploy-bundle/run.sh
+
+      - name: Existing resource adoption tests
+        run: .github/scripts/terraform/tests/adopt-existing/run.sh
+
+      - name: State address helper tests
+        run: .github/scripts/terraform/tests/state-lib/run.sh
+
+      - name: Release reporter tests
+        working-directory: .github/scripts/deploy/tests/release-report
+        run: python3 -m unittest -v test_release_report
+
+      - name: Canary-abort Lambda tests
+        working-directory: modules/observability/lambda
+        run: python3 -m unittest -v test_canary_abort

@@ -36,13 +36,13 @@ Terraform state and completion marker there, and the bucket can also hold your t
 ## 2. Foundation: bootstrap and global DNS
 
 You do not run these by hand. Every **Apply infrastructure** run starts with the step
-**Build foundation (bootstrap, global DNS)**, which runs `.github/scripts/foundation.sh apply`
+**Build foundation (bootstrap, global DNS)**, which runs `.github/scripts/terraform/foundation.sh apply`
 as the EC2 instance profile, before any OIDC role is assumed. It builds two layers, in order:
 
 | Layer | Code | State (in your `TF_CONFIG_S3_URI` bucket) | Marker |
 |---|---|---|---|
-| 1. bootstrap | `bootstrap/artifacts` | `bootstrap/artifacts/terraform.tfstate` | `bootstrap/complete.json` |
-| 2. global DNS | `global/dns` | `bootstrap/global-dns/terraform.tfstate` | `bootstrap/global-dns.complete.json` |
+| 1. bootstrap | `envs/bootstrap/artifacts` | `bootstrap/artifacts/terraform.tfstate` | `bootstrap/complete.json` |
+| 2. global DNS | `envs/global/dns` | `bootstrap/global-dns/terraform.tfstate` | `bootstrap/global-dns.complete.json` |
 
 Each layer is skipped when its marker matches the current code (and, for global DNS, the
 `root_domain` and `ROUTE53_ZONE_ID` it was built with) and its SSM contract exists.
@@ -81,8 +81,8 @@ ECR; global DNS: the hosted zone and its contract). The foundation is shared by 
 prod, so:
 
 1. Merge the change into `dev`.
-2. Run **Apply infrastructure** (target `dev`) from `dev`. If `bootstrap/artifacts`,
-   `global/dns` or `ROOT_DOMAIN` changed, this run re-applies that foundation layer first
+2. Run **Apply infrastructure** (target `dev`) from `dev`. If `envs/bootstrap/artifacts`,
+   `envs/global/dns` or `ROOT_DOMAIN` changed, this run re-applies that foundation layer first
    (the EC2 role needs the bootstrap policy for that run), then the dev stack.
 3. Check the run: **Show OIDC claims and role trust** must say `sub matches the
    trust policy`, and the dev site must pass its smoke checks.
@@ -150,7 +150,7 @@ policies must match what dev ran, or prod runs repeat problems dev already fixed
 
 Only these branches may be merged into `main`: `dev`, `fix/*` and `hotfix/*` (fixes
 that cannot wait), and `promote/prod-*` (promotion PRs). Features go to `dev` first.
-`.github/scripts/check-main-source.sh` enforces it twice:
+`.github/scripts/release/check-main-source.sh` enforces it twice:
 
 - **Main merge guard** fails on a pull request into `main` from any other branch.
   GitHub cannot make that check required on a free private repository, so it warns
@@ -178,7 +178,7 @@ required reviewers there).
 
 | Run | Branch | Stack | Inputs (under `TF_CONFIG_S3_URI`) |
 |---|---|---|---|
-| Apply infrastructure, foundation step (any target) | `dev` (first build: any) | `bootstrap/artifacts`, `global/dns` | `root_domain` from `global.tfvars` if present, else `ROOT_DOMAIN`; saves `bootstrap/global-dns.tfvars.json` |
+| Apply infrastructure, foundation step (any target) | `dev` (first build: any) | `envs/bootstrap/artifacts`, `envs/global/dns` | `root_domain` from `global.tfvars` if present, else `ROOT_DOMAIN`; saves `bootstrap/global-dns.tfvars.json` |
 | Apply infrastructure, target `dev` | `dev` | `envs/dev` | `dev.tfvars` if present, else GitHub variables; saves `applied/dev.tfvars.json` |
 | Apply infrastructure, target `prod` | `main` | `envs/prod` | `prod.tfvars` if present, else GitHub variables; saves `applied/prod.tfvars.json` |
 | Destroy dev infrastructure | `dev` | `envs/dev` | `dev.tfvars`, else `applied/dev.tfvars.json`, else GitHub variables |
@@ -254,6 +254,13 @@ with only roles left, it goes straight to the second phase.
 The prod workflow switches off the ALB's deletion protection only after the
 confirmation, data check and a deletes-only destroy plan have all passed. If the
 destroy then fails partway, re-run it; the protection stays off until the next apply.
+
+Both are thin callers of one reusable workflow, `destroy-environment.yml`, which holds
+every step and guard and takes the target (`dev` or `prod`). Change the teardown there;
+the callers keep only the trigger, the confirmation input and the concurrency group
+(`terraform-<env>`, shared with Apply infrastructure). In both environments nothing is
+deleted, buckets emptied included, until the data check, the in-cluster load balancer
+check and the deletes-only plan have passed.
 
 ### Destroying everything
 

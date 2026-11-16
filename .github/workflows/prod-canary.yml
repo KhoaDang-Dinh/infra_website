@@ -1,14 +1,14 @@
 name: Prod canary
 
 # The follow-latest API canary in prod (docs/breaking-changes.md, "Canary that
-# follows the latest release"; .github/scripts/prod-canary.sh):
+# follows the latest release"; .github/scripts/release/prod-canary.sh):
 #   follow  the canary pod moves to each new master-<sha> build in ECR, at the
 #           stored weight, once its new pod is healthy in the ALB;
 #   bake    once a release has served cleanly at that weight for the bake time
 #           (CANARY_BAKE_MINUTES, default 60) with enough traffic, Promote dev
 #           to prod is started for it, which opens the promotion PR.
 # Aborting a bad canary does not wait for this: the canary alarms invoke a
-# Lambda that sends all traffic back to stable at once (modules/environment/canary.tf).
+# Lambda that sends all traffic back to stable at once (modules/edge/canary_weight.tf).
 #
 # Runs on the self-hosted runner, so the 15-minute schedule costs no Actions
 # minutes. Does nothing until prod has canary_follow_latest on.
@@ -100,11 +100,11 @@ jobs:
       - name: Follow the latest release
         if: steps.mode.outputs.on == 'true'
         shell: bash
-        run: bash .github/scripts/prod-canary.sh follow
+        run: bash .github/scripts/release/prod-canary.sh follow
 
       - name: Bake and propose promotion
         if: ${{ !cancelled() && steps.mode.outputs.on == 'true' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/prod-canary.sh bake
+        run: bash .github/scripts/release/prod-canary.sh bake

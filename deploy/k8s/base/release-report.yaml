@@ -8,7 +8,10 @@
 #     so what it reports is live: rollout, rollback, restart or unchanged.
 #   - SyncFail: the sync failed (unhealthy rollout, smoke test failed); it
 #     reports the version that was being deployed.
-# Read-only: get the Deployment and the frontend Job, list ReplicaSets.
+# Read-only: get the Deployment and the frontend Job, list ReplicaSets. Each
+# line also names the API version's pull request: from the API's own /healthz
+# (http://axoview-api, the release baked into its image), else from the public
+# GitHub API (api.github.com over the NAT; no token) for older images.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -79,6 +82,9 @@ spec:
               value: completed
             - name: PYTHONDONTWRITEBYTECODE
               value: "1"
+            # at= on each line: the dashboard shows release times in this zone.
+            - name: DISPLAY_UTC_OFFSET
+              value: "+07:00"
           volumeMounts:
             - name: script
               mountPath: /report
@@ -126,6 +132,9 @@ spec:
               value: failed
             - name: PYTHONDONTWRITEBYTECODE
               value: "1"
+            # at= on each line: the dashboard shows release times in this zone.
+            - name: DISPLAY_UTC_OFFSET
+              value: "+07:00"
           volumeMounts:
             - name: script
               mountPath: /report
@@ -179,6 +188,8 @@ spec:
                   value: heartbeat
                 - name: PYTHONDONTWRITEBYTECODE
                   value: "1"
+                - name: DISPLAY_UTC_OFFSET
+                  value: "+07:00"
               volumeMounts:
                 - name: script
                   mountPath: /report

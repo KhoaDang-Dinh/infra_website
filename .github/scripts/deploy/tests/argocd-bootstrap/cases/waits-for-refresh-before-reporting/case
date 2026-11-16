@@ -1,0 +1,6 @@
+ENV_NAME=prod
+PINNED=true
+EXIT=0
+# While the refresh annotation is set, Synced/Healthy still describes the previous
+# release (here from 2026-10-20): the result must come from the state after it.
+expect ::notice title=Argo CD prod::Deployed: sync=Synced health=Healthy operation=Succeeded images=axoview-backend:master-abc

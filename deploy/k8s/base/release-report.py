@@ -4,10 +4,22 @@ Runs as the axoview-release-report hooks (release-report.yaml): PostSync after
 a successful sync, SyncFail after a failed one. Reads the API Deployment and
 its ReplicaSets (read-only RBAC) and prints one line the dashboard parses:
 
-  axoview_release change=<c> api=<tag> frontend=<tag> commit=<sha12> revision=<n> previous_api=<tag> ready=<a>/<d>
+  axoview_release change=<c> api=<tag> frontend=<tag> commit=<sha12> revision=<n> previous_api=<tag> ready=<a>/<d> at=<time> pr=<n> title=<text>
 
-A failed sync also ends with reason=<r>[,<r>...] (no spaces; - when nothing
-explains it), so CloudWatch says why, not only that it failed:
+at= is the report's time in the team's zone (DISPLAY_UTC_OFFSET, +07:00 by
+default), ISO 8601 with its offset: CloudWatch log tables show only UTC.
+pr= and title= say what the API version is. First from the API itself: an
+image built by "Push images to ECR" carries its commit, PR and title, and
+/healthz returns them to callers inside the cluster (axoview
+src/releaseInfo.js), so a private repository works with no token. Only when
+the API has no release for that commit (an image built before that, or a
+broken rollout) from the commit on the public GitHub API: a merge commit
+"Merge pull request #<n> from ..." carries the PR title after a blank line;
+any other commit, its first line. - when neither knows. title= is always
+last and may hold spaces.
+
+A failed sync also has reason=<r>[,<r>...] before title= (no spaces; - when
+nothing explains it), so CloudWatch says why, not only that it failed:
   api_image_not_set      the API still has the placeholder image (dev: Image
                          Updater has not pinned a release yet)
   api_pods:<Reason>      API pods waiting, e.g. ImagePullBackOff, CrashLoopBackOff
@@ -33,6 +45,7 @@ Only the Python standard library: no kubectl, no extra image.
 
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.error
@@ -48,6 +61,10 @@ REVISION = "deployment.kubernetes.io/revision"
 REVISION_HISTORY = "deployment.kubernetes.io/revision-history"
 # A rollout finished within this window counts as part of this sync.
 RECENT = timedelta(minutes=int(os.environ.get("RECENT_MINUTES", "20")))
+API_SERVICE = os.environ.get("API_SERVICE_URL", "http://axoview-api")
+APP_REPOSITORY = os.environ.get("APP_REPOSITORY", "KhoaDang-Dinh/axoview")
+GITHUB_API = os.environ.get("GITHUB_API", "https://api.github.com")
+TITLE_MAX = 120
 
 
 def tag(image):
@@ -64,6 +81,84 @@ def commit(tag_value):
     """dev-<40 hex> / master-<40 hex> -> the first 12 characters of the commit."""
     _, _, rest = tag_value.partition("-")
     return rest[:12] if len(rest) == 40 and all(c in "0123456789abcdef" for c in rest) else "-"
+
+
+def full_commit(tag_value):
+    """dev-<40 hex> / master-<40 hex> -> the 40-character commit, or None."""
+    _, _, rest = tag_value.partition("-")
+    return rest if len(rest) == 40 and all(c in "0123456789abcdef" for c in rest) else None
+
+
+def display_zone(offset):
+    """"+07:00" -> that fixed offset; anything unreadable -> UTC."""
+    match = re.fullmatch(r"([+-])(\d{2}):?(\d{2})", (offset or "").strip())
+    if not match:
+        return timezone.utc
+    sign = 1 if match.group(1) == "+" else -1
+    return timezone(sign * timedelta(hours=int(match.group(2)), minutes=int(match.group(3))))
+
+
+def display_time(now, offset):
+    """The report's time in the team's zone, ISO 8601 with its offset (no spaces)."""
+    return now.astimezone(display_zone(offset)).isoformat(timespec="seconds")
+
+
+def clean_title(text):
+    """One line, no runs of spaces, at most TITLE_MAX characters; - when empty."""
+    text = " ".join((text or "").split())
+    if len(text) > TITLE_MAX:
+        text = text[: TITLE_MAX - 1].rstrip() + "…"
+    return text or "-"
+
+
+def describe_commit(message):
+    """(pr, title) from a commit message: the PR behind a merge commit, else its subject."""
+    lines = [line.strip() for line in (message or "").splitlines()]
+    subject = lines[0] if lines else ""
+    merge = re.match(r"Merge pull request #(\d+) from \S+", subject)
+    if merge:
+        body = next((line for line in lines[1:] if line), "")
+        return merge.group(1), clean_title(body or subject)
+    squash = re.search(r"\s*\(#(\d+)\)$", subject)  # GitHub's squash merge: "<title> (#<n>)"
+    if squash:
+        return squash.group(1), clean_title(subject[: squash.start()])
+    return "-", clean_title(subject)
+
+
+def github_commit_message(sha):
+    """The commit's message from GitHub's public API (no token: the app repository is public)."""
+    request = urllib.request.Request(
+        f"{GITHUB_API}/repos/{APP_REPOSITORY}/commits/{sha}",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "axoview-release-report"},
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response).get("commit", {}).get("message", "")
+
+
+def api_release():
+    """The release the running API reports on /healthz (in-cluster: no X-Forwarded-For)."""
+    request = urllib.request.Request(f"{API_SERVICE}/healthz", headers={"User-Agent": "axoview-release-report"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response).get("release")
+
+
+def pull_request(api_tag, fetch=github_commit_message, from_api=api_release):
+    """(pr, title) for the API version: the API's own release, else GitHub; ("-", "-") if neither."""
+    sha = full_commit(api_tag)
+    if not sha:
+        return "-", "-"
+    try:
+        release = from_api() or {}
+        # Only this version's: in a failed rollout the Service may still reach old pods.
+        if release.get("commit") == sha:
+            return release.get("pr") or "-", clean_title(release.get("title"))
+    except Exception as error:
+        print(f"axoview_release_error api release {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+    try:
+        return describe_commit(fetch(sha))
+    except Exception as error:  # the report matters more than its title
+        print(f"axoview_release_error pr lookup {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+        return "-", "-"
 
 
 def api_image(pod_template):
@@ -120,7 +215,8 @@ def classify(mode, deployment, replicasets, now):
     return "rollout", current, previous
 
 
-def report(mode, deployment, replicasets, frontend_job, now):
+def report(mode, deployment, replicasets, frontend_job, now, reason=None, lookup=pull_request,
+           offset=None):
     change, _, previous = classify(mode, deployment, replicasets, now)
     if mode == "heartbeat":
         change = "current"
@@ -133,9 +229,13 @@ def report(mode, deployment, replicasets, frontend_job, now):
                 frontend = tag(container.get("image", ""))
     status = deployment.get("status", {})
     ready = f"{status.get('availableReplicas', 0)}/{deployment.get('spec', {}).get('replicas', 0)}"
+    pr, title = lookup(api)
+    at = display_time(now, os.environ.get("DISPLAY_UTC_OFFSET", "+07:00") if offset is None else offset)
     return (
         f"axoview_release change={change} api={api} frontend={frontend} commit={commit(api)} "
-        f"revision={revision_of(deployment)} previous_api={previous_api} ready={ready}"
+        f"revision={revision_of(deployment)} previous_api={previous_api} ready={ready} at={at} pr={pr}"
+        + (f" reason={reason}" if reason is not None else "")
+        + f" title={title}"
     )
 
 
@@ -212,19 +312,21 @@ def main():
     except urllib.error.HTTPError:
         frontend_job = None
 
-    line = report(mode, deployment, replicasets, frontend_job, datetime.now(timezone.utc))
-    if mode == "failed":
-        try:
-            pods = get(f"/api/v1/namespaces/{namespace}/pods?labelSelector=app%3D{DEPLOYMENT}", token, context)["items"]
-        except urllib.error.HTTPError:
-            pods = []
-        try:
-            smoke_job = get(f"/apis/batch/v1/namespaces/{namespace}/jobs/{SMOKE_JOB}", token, context)
-        except urllib.error.HTTPError:
-            smoke_job = None
-        line += " reason=" + failure_reasons(deployment, pods, smoke_job, frontend_job)
-        line = "\n".join([line] + pod_lines(pods))
-    print(line, flush=True)
+    now = datetime.now(timezone.utc)
+    if mode != "failed":
+        print(report(mode, deployment, replicasets, frontend_job, now), flush=True)
+        return
+    try:
+        pods = get(f"/api/v1/namespaces/{namespace}/pods?labelSelector=app%3D{DEPLOYMENT}", token, context)["items"]
+    except urllib.error.HTTPError:
+        pods = []
+    try:
+        smoke_job = get(f"/apis/batch/v1/namespaces/{namespace}/jobs/{SMOKE_JOB}", token, context)
+    except urllib.error.HTTPError:
+        smoke_job = None
+    reason = failure_reasons(deployment, pods, smoke_job, frontend_job)
+    line = report(mode, deployment, replicasets, frontend_job, now, reason=reason)
+    print("\n".join([line] + pod_lines(pods)), flush=True)
 
 
 if __name__ == "__main__":

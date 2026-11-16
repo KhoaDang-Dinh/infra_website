@@ -1,8 +1,8 @@
 # Observability and surviving an AZ failure
 
 What each environment does when one availability zone fails, how you find
-out, and where to look. Defined in `modules/environment/alarms.tf`,
-`network.tf`, `eks.tf` (dashboard) and `deploy/k8s/base/workload.yaml`.
+out, and where to look. Defined in `modules/observability/alarms.tf`,
+`modules/network`, `modules/observability/dashboard.tf` and `deploy/k8s/base/workload.yaml`.
 
 ## One AZ down: what keeps working
 
@@ -52,19 +52,31 @@ it, or nothing is delivered. A rebuilt environment sends a new one. Without
 | `api-oom-killed` | an API container killed for running out of memory | the memory limit is too low for the load |
 | `deploy-smoke-test-failed`, `deploy-frontend-publish-failed` | an Argo CD PostSync Job failed (it stays until the next sync, so the alarm clears when a sync succeeds) | the release did not ship: the site keeps the old frontend |
 
+| `ai-errors`, `ai-blocked-spike` (with `ai_nova_enabled`) | AI requests failing (5+ in 2 of 3 five-minute periods); 20+ requests blocked by the guardrail or tripwire in 15 minutes | Bedrock, guardrail or IAM failure; a prompt-injection or abuse attempt, or a guardrail that is too strict |
+| `docs-index-failed` (with `ai_docs_search_enabled`) | The docs-index Job logged `axoview_docs_index result=failed` within the hour | The manual's vector index is stale or empty; search still works keyword-only. `reason=AccessDeniedException` on a first run: enable Cohere Embed model access in Bedrock for the account and region |
+| `ai-agent-malformed` (with `ai_nova_enabled`) | Over 25% of the diagram assistant's agent turns in an hour (at least 5) proposed edits that all failed the operation contract | A model or prompt change broke the suggestion format: users get advice and an empty checklist |
+| `mcp-errors`, `mcp-surge` (with `ai_docs_search_enabled`) | The public MCP endpoint failed 5+ requests (5xx) in 2 of 3 five-minute periods; more than 1,500 MCP tool calls in 5 minutes, twice in a row (`mcp_tool_calls_alarm_threshold`) | AI clients get errors; an agent stuck in a loop or abuse of the public endpoint (cost is capped per pod per day by `AI_MCP_DAILY_VECTOR_LIMIT`) |
+| `site-app-down`, `site-api-down` (prod; dev only while its WAF allowlist is OFF) | Route 53 health checkers outside AWS cannot load the app shell or `/api/config` through CloudFront for 2 minutes | visitors are affected: CloudFront, S3, DNS, the certificate or the API; the ALB alarms cannot see the first four |
+
 The container alarms read Container Insights' per-workload container states
 (enhanced observability, the add-on's default); each description says where to
-look.
+look. The AI alarms read metric filters on the API's redacted `ai.request`,
+`ai.agent` and `mcp.request` log lines (`modules/observability/logging.tf` and
+`agents.tf`, namespace `Axoview/AI/<env>`). The words they match are a contract
+with the API: Axoview `docs/ai/observability.md`. The site
+alarms live in us-east-1, where Route 53 publishes health check metrics, with
+their own SNS topic: **confirm the second subscription email** once.
 
-Cost: about $0.10 per metric in each alarm, so ~$2.00 a month for prod and
-~$1.80 for dev; SNS email is free at this volume.
+Cost: about $0.10 per metric in each alarm (~$2.60 a month for prod, ~$2.00 for
+dev, plus ~$0.20 with AI chat on; the agent and MCP alarms add ~$0.40 and their seven filter metrics ~$2.10 at $0.30 each) and a few dollars a month for the two Route 53
+health checks (HTTPS with string matching); SNS email is free at this volume.
 
 ## Dashboard
 
 `<cluster>-observability` in CloudWatch. Beside the release, pod, ALB and
 node widgets, two rows are for failures:
 
-- **Alarms**: the state of every alarm above.
+- **Alarms**: the state of every alarm above (the site alarms are in us-east-1; see the site widget).
 - **Healthy API pods per AZ**: one line per AZ. A line at 0 is an AZ down, or
   pods that are not spread.
 
@@ -84,6 +96,21 @@ when a deployment does not show up:
   message (for example "0/2 nodes are available: Insufficient memory").
 - **Important log lines**: errors, failures and warnings from Axoview and
   Argo CD (Image Updater included), with the matched word as `level`.
+
+At the bottom, when they exist:
+
+- **AI chat** (`ai_nova_enabled`): requests by result (ok, errors, blocked, rejected)
+  and an hourly table of requests, p95 latency and tokens. No prompts or answers
+  are logged.
+- **Agents** (`ai_nova_enabled` or `ai_docs_search_enabled`): agent turns by
+  outcome (suggested, malformed) and an hourly table of suggestions kept and
+  dropped with p95 latency; MCP tool calls, empty results, rejected and failed
+  requests, and a 24-hour table by tool, outcome and search mode (`keyword`
+  means the pod's vector budget is spent or vectors are down); Bedrock
+  invocations, throttles and client errors (account-wide: dev and prod share
+  the account). Counts only: no pages, edits or queries.
+- **Site from outside** (synthetic checks): Route 53 health status of the app
+  shell and `/api/config`, 1 = healthy.
 
 ## Testing it
 

@@ -2,7 +2,7 @@
 
 "Continue with Google" goes through Cognito: Google signs the person in,
 Cognito issues its own tokens, and the API and workspaces work exactly as for
-email sign-in. Defined in `modules/environment/google_sign_in.tf`.
+email sign-in. Defined in `modules/identity/google_sign_in.tf`.
 
 ## Turning it on
 
@@ -46,7 +46,7 @@ Secrets Manager  --each environment's Terraform-->  Cognito Google identity prov
 The value is also copied into each environment's Cognito identity provider and
 therefore its Terraform state (the private, encrypted state bucket). The EC2
 runner may manage only this one secret (statement `ManageGoogleOAuthSecret` in
-the runner-discovery policy, `bootstrap/artifacts/main.tf`).
+the runner-discovery policy, `envs/bootstrap/artifacts/main.tf`).
 
 ## One account per person
 

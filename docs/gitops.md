@@ -57,14 +57,16 @@ bundle's version back. The HPA's replica count is the exception (ignored on purp
 | Deploy bundles | ECR `axoview-deploy` (`dev`, `prod` move; `<env>-<sha>` kept) | what Argo CD pulls |
 | `axoview-runtime-config`, `axoview-frontend-config` ConfigMaps | SSM `/axoview/<env>/deployment/*` (Terraform outputs) | Cognito IDs, bucket and distribution change on every rebuild |
 | Sign-in and cloud workspaces (`AUTH_MODE=cognito`, S3/DynamoDB storage, realtime sync) | `axoview-runtime-config`, switched by `ACCOUNTS` in `argocd-bootstrap.sh`: on in both environments unless the repository variable `PROD_ACCOUNTS` / `DEV_ACCOUNTS` is `off` | builds before `master-6987277` reject `AUTH_MODE=cognito`: set `PROD_ACCOUNTS=off` before rolling prod back to one |
+| AI assistant (Axoview chat widget) | `axoview-runtime-config`, switched by `AI_ASSISTANT` and `AI_DIAGRAM_CONTEXT` (`.github/scripts/deploy/bootstrap/ai-settings.sh`). `AI_ASSISTANT`: `on` (signed-in users) for dev, `off` for prod, unless the repository variable `DEV_AI_ASSISTANT` / `PROD_AI_ASSISTANT` says `on`, `off` or (dev only) `guests`. `AI_DIAGRAM_CONTEXT` ("Include this page": the assistant suggests changes to the open page, never edits): `on` for dev, `off` for prod, unless `DEV_AI_DIAGRAM_CONTEXT` / `PROD_AI_DIAGRAM_CONTEXT` says otherwise | every `AI_*` flag is written explicitly; `AI_CHAT_ENABLED`, `AI_GUEST_ENABLED` (for `guests`) and `AI_DIAGRAM_CONTEXT_ENABLED` (only with live chat) can be true, `AI_MCP_ENABLED` and `AI_AGENT_WRITE_ENABLED` follow `AI_AGENTS` (`DEV_AI_AGENTS` / `PROD_AI_AGENTS`: on for dev, off for prod unless set; agent writes also need page suggestions), RAG stays `false` until its stage ships ([docs/ai/README.md](ai/README.md)). Live model answers also need `AI_BEDROCK_MODEL_ID`, `AI_GUARDRAIL_ID` and `AI_GUARDRAIL_VERSION`, which exist only when Terraform's `ai_nova_enabled` is on (repository variable `DEV_AI_NOVA_ENABLED` / `PROD_AI_NOVA_ENABLED`); without them the assistant is a mock preview. The API restarts once when it changes |
 | Prod autoscaling and pod size | `deploy/k8s/overlays/prod/patch-hpa.yaml`, `patch-api-resources.yaml` (kept by `write-overlay.sh` on every promotion): 2-6 pods, up when CPU or memory averages 90% of the request, down after 5 minutes below 65% | dev keeps the base HPA (2-6, CPU 60%) |
-| Release tracking (rollout, rollback, restart, failed sync, running version) | `deploy/k8s/base/release-report.yaml` + `.py`: PostSync and SyncFail hooks plus a 6-hourly heartbeat log one `axoview_release` line each; a failed sync adds `reason=` (`api_image_not_set`, `api_pods:<reason>`, `smoke_test_failed`, `frontend_publish_failed`). The `<cluster>-observability` CloudWatch dashboard shows "Running now", the history, releases per day and "Failed syncs and why" | read-only RBAC, logs only, no AWS access |
+| Public docs index (the user manual as vectors for the assistant and MCP) | `deploy/k8s/base/docs-index.yaml`: PostSync Job (wave 2) running the API image's `src/cli/index-manual.js` as `axoview-docs-indexer` (Pod Identity role `axoview-<env>-docs-indexer`, `modules/ai/docs_search.tf`); index names from SSM via `axoview-runtime-config` | re-embeds only changed sections, logs one `axoview_docs_index` line (result ok, skipped or failed), always exits 0 (search falls back to keywords), skips without an index or with an older API image |
+| Release tracking (rollout, rollback, restart, failed sync, running version) | `deploy/k8s/base/release-report.yaml` + `.py`: PostSync and SyncFail hooks plus a 6-hourly heartbeat log one `axoview_release` line each; a failed sync adds `reason=` (`api_image_not_set`, `api_pods:<reason>`, `smoke_test_failed`, `frontend_publish_failed`). Each line also carries `at=` (the time in `DISPLAY_UTC_OFFSET`, +07:00) and the image's pull request, `pr=` and `title=`: from the API's `/healthz` (axoview's "Push images to ECR" bakes the commit, PR and title into the backend image; `/healthz` returns them only to in-cluster callers), else from the commit on the public GitHub API for images built before that. The `<cluster>-observability` CloudWatch dashboard shows "Running now", the history, releases per day and "Failed syncs and why", with the PR title next to each image; its graphs use the same zone (`display_utc_offset`) | read-only RBAC, logs only, no AWS access; in-cluster HTTP to `axoview-api`, outbound HTTPS to api.github.com only as a fallback, no token |
 | Argo CD | chart `argo-cd` 10.10.5 (v3.5.5), `deploy/k8s/argocd/values.yaml` | installed by Apply infrastructure's **argocd** job |
 | Image Updater (dev only) | chart `argocd-image-updater` 1.3.2 (v1.3.1), `deploy/k8s/argocd/image-updater-values.yaml` | same |
 | Registry access for Argo CD | CronJob `argocd/argocd-ecr-token`, every 6 h, Pod Identity role `axoview-<env>-argocd-ecr` (read `axoview-deploy` only) | short-lived token, nothing stored |
-| Other AWS access in the cluster | Pod Identity roles `axoview-<env>-image-updater` (ECR read), `axoview-<env>-frontend-publisher` (bucket + invalidation), `modules/environment/gitops.tf` | no stored AWS keys |
+| Other AWS access in the cluster | Pod Identity roles `axoview-<env>-image-updater` (ECR read), `axoview-<env>-frontend-publisher` (bucket + invalidation), `modules/gitops/gitops.tf` | no stored AWS keys |
 
-Versions are pinned in `.github/scripts/argocd-bootstrap.sh`; the next Apply
+Versions are pinned in `.github/scripts/deploy/argocd-bootstrap.sh`; the next Apply
 infrastructure upgrades them.
 
 ## When the cluster is (re)built
@@ -87,6 +89,16 @@ example `ImagePullBackOff`), the last log lines of failed Jobs (smoke test,
 frontend publish), recent warning events and, in dev, Image Updater errors. A sync
 that failed before the run and that Argo CD is not retrying is started once more.
 
+`argocd-bootstrap.sh` holds the inputs, pinned versions and shared helpers; each
+step is a file in `.github/scripts/deploy/bootstrap/` (`10-config.sh` … `70-wait-for-sync.sh`),
+sourced in the order the script lists them. An unexpected failure names the file
+and line. **Script tests** (on PRs that touch `.github/scripts`) shellchecks them as
+one program and runs `.github/scripts/deploy/tests/argocd-bootstrap/run.sh`: the Application
+and sync-wait stages against stubbed `kubectl` and `aws`, one case per outcome above
+(first dev deploy, failed sync, old failure, refresh not yet processed, degraded,
+no image, unpinned prod). Run it locally the same way; `SHOW=1` prints each case's
+output and calls.
+
 Prod's Application is only created once `overlays/prod` is pinned to a master
 release, so prod never deploys placeholders. After merging the first promotion PR,
 run Apply infrastructure for prod once.
@@ -107,15 +119,11 @@ metrics, and recent Axoview/Argo CD container logs. Open CloudWatch → Dashboar
 in the AWS account and Region used by that environment's infrastructure
 deployment. Each cluster has its own dashboard.
 
-CloudWatch Logs keeps data indefinitely unless a retention period is set. To cap
-application logs at 7 days, run this once for each cluster after its log group
-exists:
-
-```bash
-aws logs put-retention-policy \
-  --log-group-name "/aws/containerinsights/<cluster-name>/application" \
-  --retention-in-days 7
-```
+Terraform owns the four Container Insights log groups (`modules/cluster/logs.tf`):
+`application` keeps 30 days (`application_log_retention_days`), `dataplane`, `host` and
+`performance` keep 7 (`platform_log_retention_days`; the metrics derived from them are kept by
+CloudWatch Metrics regardless). Groups created earlier by the add-on are adopted on the next apply
+(`pre-apply-migrations.sh`), and they are kept when an environment is destroyed.
 
 Argo CD application sync and health remain available directly from Argo CD:
 

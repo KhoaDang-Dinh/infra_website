@@ -127,13 +127,32 @@ nodes, so it is not installed.
 
 ## Watching the bill
 
-- **AWS Budgets**: a monthly budget per environment with an alert at 80%. The
-  providers already tag everything `Project` and `Environment`; activate
-  `Environment` as a cost allocation tag in Billing so budgets and Cost
-  Explorer can split dev from prod.
-- **Cost Explorer**: group by service. The CloudWatch line is the one most
-  likely to drift, because Container Insights grows with the number of pods.
-- **Cost anomaly detection**: free; emails you when a service jumps.
+Dev and prod share one AWS account and AWS bills per account, so these are account-wide and live in
+the **prod** stack (`cost_controls_enabled`, `modules/cost/cost.tf`). They email
+`ALERT_EMAIL`; without it nothing is created.
+
+| Control | Default | Emails at |
+|---|---|---|
+| AWS Budget, whole account (`monthly_budget_usd`) | $600 a month (dev ~$200 + prod ~$300 + room) | 80% of actual, 100% of forecast |
+| AWS Budget, Amazon Bedrock only (`bedrock_monthly_budget_usd`) | $25 a month | 50% and 100% of actual |
+| Cost Anomaly Detection, per AWS service | daily summary | anomalies of $10 or more |
+
+- The first two budgets are free. Anomaly detection is free.
+- An account holds only one AWS-services anomaly monitor. If yours already has one (Cost Explorer →
+  Cost Anomaly Detection), set the repository variable `COST_ANOMALY_MONITOR_ARN` to its ARN and the
+  subscription attaches to it instead of creating one.
+- API request quotas bound how many AI calls are made, not what they cost; the Bedrock budget is the
+  money warning.
+- Docs search (`ai_docs_search_enabled`, `modules/ai/docs_search.tf`) adds an S3 Vectors index of about 52
+  vectors (cents a month) and one Cohere embedding call per search. The docs-index Job re-embeds
+  only changed sections, so a release that leaves the manual alone costs nothing. Public MCP
+  searches stop embedding after `AI_MCP_DAILY_VECTOR_LIMIT` per pod per day (default 2,000) and
+  continue keyword-only. The embedding calls bill under Amazon Bedrock, so the Bedrock budget
+  covers them.
+- To split dev from prod in Cost Explorer, activate the `Environment` tag as a cost allocation tag in
+  Billing (every resource is tagged by the providers).
+- **Cost Explorer**: group by service. CloudWatch is the line most likely to drift; log retention
+  (`modules/cluster/logs.tf`) now caps its storage part.
 
 ## Sources
 

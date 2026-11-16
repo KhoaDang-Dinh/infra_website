@@ -1,0 +1,9 @@
+ENV_NAME=dev
+PINNED=true
+EXIT=0
+# A sync that failed before this run (and that Argo CD is not retrying) is started
+# once more instead of failing the job on old news.
+expect The last sync (2026-10-29T04:25:00Z) failed and Argo CD is not retrying it: starting a new sync.
+expect "operation":{"initiatedBy":{"username":"argocd-bootstrap"}
+expect ::notice title=Argo CD dev::Deployed:
+reject The sync failed
