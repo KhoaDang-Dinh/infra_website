@@ -41,6 +41,7 @@ module "cluster" {
   deployment_role_arn            = var.deployment_role_arn
   kubernetes_version             = var.kubernetes_version
   node_instance_types            = var.node_instance_types
+  node_ami_type                  = var.node_ami_type
   node_capacity_type             = var.node_capacity_type
   node_min_size                  = var.node_min_size
   node_desired_size              = var.node_desired_size
