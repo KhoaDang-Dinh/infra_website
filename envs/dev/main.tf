@@ -44,7 +44,8 @@ module "environment" {
   public_subnet_cidrs  = ["10.40.0.0/24", "10.40.1.0/24"]
   private_subnet_cidrs = ["10.40.10.0/24", "10.40.11.0/24"]
 
-  node_instance_types = ["t3.medium"]
+  node_instance_types = var.node_instance_types
+  node_ami_type       = var.node_ami_type
   node_capacity_type  = "SPOT"
   node_min_size       = 1
   node_desired_size   = 2

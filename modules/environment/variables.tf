@@ -42,6 +42,12 @@ variable "node_instance_types" {
   type = list(string)
 }
 
+variable "node_ami_type" {
+  description = "EKS-optimized AMI type for the node groups. Null uses the EKS default."
+  type        = string
+  default     = null
+}
+
 variable "node_capacity_type" {
   type    = string
   default = "ON_DEMAND"

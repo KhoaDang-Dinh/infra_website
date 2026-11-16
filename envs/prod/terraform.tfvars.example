@@ -5,3 +5,7 @@
 root_domain = "example.com"
 
 # kubernetes_version = "1.36"
+
+# Optional EKS overrides. Set both to retain the existing x86_64 configuration.
+# node_instance_types = ["t3.medium"]
+# node_ami_type       = null

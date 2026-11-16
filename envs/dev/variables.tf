@@ -23,6 +23,24 @@ variable "release_sha" {
   default = ""
 }
 
+variable "node_instance_types" {
+  description = "EC2 instance types for the EKS node groups. Use types that share an architecture and match node_ami_type."
+  type        = list(string)
+  default     = ["t4g.medium"]
+  nullable    = false
+
+  validation {
+    condition     = length(var.node_instance_types) > 0
+    error_message = "Choose at least one EKS node instance type."
+  }
+}
+
+variable "node_ami_type" {
+  description = "EKS-optimized AMI type matching the node instance architecture. Null uses the EKS default."
+  type        = string
+  default     = "AL2023_ARM_64_STANDARD"
+}
+
 variable "kubernetes_version" {
   type    = string
   default = "1.36"
