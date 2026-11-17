@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stub: `show -json <plan>` prints the fixture plan named by FIXTURE.
+set -euo pipefail
+case "$1" in
+  show) cat "$FIXTURE" ;;
+  *) echo "unexpected terraform $*" >&2; exit 2 ;;
+esac

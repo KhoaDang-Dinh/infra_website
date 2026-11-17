@@ -1,0 +1,26 @@
+{
+ "resource_changes": [
+  {
+   "address": "module.environment.module.cluster.aws_eks_node_group.this",
+   "mode": "managed",
+   "type": "aws_eks_node_group",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ]
+   }
+  },
+  {
+   "address": "module.environment.module.cluster.aws_eks_node_group.zone_reserve[\"ap-southeast-1a\"]",
+   "mode": "managed",
+   "type": "aws_eks_node_group",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ]
+   }
+  }
+ ]
+}
