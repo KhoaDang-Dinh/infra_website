@@ -97,6 +97,22 @@ resource "aws_eks_access_policy_association" "deployment_admin" {
   depends_on = [aws_eks_access_entry.deployment]
 }
 
+# Graviton families have a "g" after the generation number (t4g, m7g, c7gn,
+# r6gd); a1 is the first-generation Graviton. A node group cannot mix
+# architectures, and its AMI must match them: an x86 AMI on t4g (or the
+# reverse) only fails once nodes never join the cluster.
+locals {
+  node_types_graviton = [for t in var.node_instance_types : can(regex("^(a1|[a-z]+[0-9]+[a-z]*g[a-z]*)\\.", t))]
+  node_ami_is_arm     = can(regex("ARM", upper(coalesce(var.node_ami_type, "-"))))
+
+  node_architecture_consistent = (
+    (alltrue(local.node_types_graviton) || !anytrue(local.node_types_graviton)) &&
+    (var.node_ami_type == null || var.node_ami_type == "CUSTOM" || alltrue([for g in local.node_types_graviton : g == local.node_ami_is_arm]))
+  )
+
+  node_architecture_error = "EKS node instance types [${join(", ", var.node_instance_types)}] and AMI type ${coalesce(var.node_ami_type, "(EKS default)")} do not share one CPU architecture. Set node_architecture (x86_64 or arm64) instead of overriding node_instance_types or node_ami_type, or override both to match."
+}
+
 resource "aws_eks_node_group" "this" {
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "${var.name}-general"
@@ -126,6 +142,13 @@ resource "aws_eks_node_group" "this" {
     aws_iam_role_policy_attachment.eks_nodes_ecr,
     aws_iam_role_policy_attachment.eks_nodes_cni,
   ]
+
+  lifecycle {
+    precondition {
+      condition     = local.node_architecture_consistent
+      error_message = local.node_architecture_error
+    }
+  }
 }
 
 # Warm capacity anchored in each AZ (prod). The general group above spans
@@ -163,6 +186,13 @@ resource "aws_eks_node_group" "zone_reserve" {
     aws_iam_role_policy_attachment.eks_nodes_ecr,
     aws_iam_role_policy_attachment.eks_nodes_cni,
   ]
+
+  lifecycle {
+    precondition {
+      condition     = local.node_architecture_consistent
+      error_message = local.node_architecture_error
+    }
+  }
 }
 
 resource "aws_eks_addon" "pod_identity" {
