@@ -68,9 +68,11 @@ Before switching an existing environment, verify that every deployed
 Axoview image and Kubernetes workload supports the target architecture
 (`linux/arm64` or `linux/amd64`). A switch replaces the EKS node groups
 (`module.environment.module.cluster.aws_eks_node_group.this`, and
-`zone_reserve` in prod). Run **Apply infrastructure** with
-`migration_mode=plan-only` to review it, then `allow-replace` with those
-addresses. Expect downtime while the node groups are replaced.
+`zone_reserve` in prod), which the migration guard refuses by default. Run
+**Apply infrastructure** with `migration_mode=plan-only` to review it, then
+again with `allow_migrate` ticked: that lets the node groups (and nothing
+else protected) be replaced. Expect downtime while the node groups are
+replaced.
 
 ## Immutable release model
 
