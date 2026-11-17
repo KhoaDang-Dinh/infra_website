@@ -98,6 +98,11 @@ jobs:
       # Optional: the user manual as an S3 Vectors index for the assistant and MCP
       # (modules/ai/docs_search.tf); off unless PROD_/DEV_AI_DOCS_SEARCH_ENABLED is on (legacy true is also accepted).
       TF_VAR_ai_docs_search_enabled: ${{ ((inputs.target == 'prod' && (vars.PROD_AI_DOCS_SEARCH_ENABLED == 'on' || vars.PROD_AI_DOCS_SEARCH_ENABLED == 'true')) || (inputs.target != 'prod' && (vars.DEV_AI_DOCS_SEARCH_ENABLED == 'on' || vars.DEV_AI_DOCS_SEARCH_ENABLED == 'true'))) && 'true' || 'false' }}
+      # EKS node CPU architecture (envs/<env>/variables.tf node_architecture):
+      # x86_64 (t3.medium) unless PROD_/DEV_NODE_ARCHITECTURE is arm64 (t4g.medium
+      # Graviton). x86_64 by default while the Axoview images are amd64-only.
+      # Switching replaces the node groups: run migration_mode plan-only first.
+      TF_VAR_node_architecture: ${{ ((inputs.target == 'prod' && (vars.PROD_NODE_ARCHITECTURE == 'arm64' || vars.PROD_NODE_ARCHITECTURE == 'arm')) || (inputs.target != 'prod' && (vars.DEV_NODE_ARCHITECTURE == 'arm64' || vars.DEV_NODE_ARCHITECTURE == 'arm'))) && 'arm64' || 'x86_64' }}
       # Optional (free key from infracost.io): prices the plan. Without it the
       # cost step is skipped.
       INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}

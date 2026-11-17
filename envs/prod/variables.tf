@@ -23,22 +23,33 @@ variable "release_sha" {
   default = ""
 }
 
-variable "node_instance_types" {
-  description = "EC2 instance types for the EKS node groups. Use types that share an architecture and match node_ami_type."
-  type        = list(string)
-  default     = ["t4g.medium"]
+variable "node_architecture" {
+  description = "CPU architecture of the EKS nodes: x86_64 (t3.medium, the default) or arm64 (t4g.medium Graviton). GitHub variable PROD_NODE_ARCHITECTURE, as TF_VAR_node_architecture. Switching replaces the node groups, and every Axoview image must support the new architecture."
+  type        = string
+  default     = "x86_64"
   nullable    = false
 
   validation {
-    condition     = length(var.node_instance_types) > 0
-    error_message = "Choose at least one EKS node instance type."
+    condition     = contains(["x86_64", "arm64"], var.node_architecture)
+    error_message = "node_architecture must be x86_64 or arm64."
+  }
+}
+
+variable "node_instance_types" {
+  description = "Optional override of the EC2 instance types node_architecture picks. Null: t3.medium (x86_64) or t4g.medium (arm64). Must match node_architecture."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = try(length(var.node_instance_types) > 0, true)
+    error_message = "Choose at least one EKS node instance type, or leave node_instance_types unset."
   }
 }
 
 variable "node_ami_type" {
-  description = "EKS-optimized AMI type matching the node instance architecture. Null uses the EKS default."
+  description = "Optional override of the EKS AMI type node_architecture picks. Null: AL2023_x86_64_STANDARD (x86_64) or AL2023_ARM_64_STANDARD (arm64)."
   type        = string
-  default     = "AL2023_ARM_64_STANDARD"
+  default     = null
 }
 
 variable "kubernetes_version" {

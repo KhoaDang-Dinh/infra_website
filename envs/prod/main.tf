@@ -15,6 +15,17 @@ data "aws_route53_zone" "root" {
   }
 }
 
+# EKS node architecture (node_architecture). x86_64 is the default until every
+# Axoview image is published for linux/arm64; arm64 switches to Graviton.
+locals {
+  node_architecture_defaults = {
+    x86_64 = { instance_types = ["t3.medium"], ami_type = "AL2023_x86_64_STANDARD" }
+    arm64  = { instance_types = ["t4g.medium"], ami_type = "AL2023_ARM_64_STANDARD" }
+  }
+  node_instance_types = var.node_instance_types != null ? var.node_instance_types : local.node_architecture_defaults[var.node_architecture].instance_types
+  node_ami_type       = coalesce(var.node_ami_type, local.node_architecture_defaults[var.node_architecture].ami_type)
+}
+
 module "environment" {
   source = "../../modules/environment"
 
@@ -35,8 +46,8 @@ module "environment" {
   public_subnet_cidrs  = ["10.50.0.0/24", "10.50.1.0/24"]
   private_subnet_cidrs = ["10.50.10.0/24", "10.50.11.0/24"]
 
-  node_instance_types = var.node_instance_types
-  node_ami_type       = var.node_ami_type
+  node_instance_types = local.node_instance_types
+  node_ami_type       = local.node_ami_type
   node_capacity_type  = "ON_DEMAND"
   node_min_size       = 2
   node_desired_size   = 2
