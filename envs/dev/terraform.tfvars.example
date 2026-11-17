@@ -10,6 +10,10 @@ dev_allowed_ipv4_cidrs = ["203.0.113.10/32"]
 
 # kubernetes_version = "1.36"
 
-# Optional EKS overrides. Set both to retain the existing x86_64 configuration.
-# node_instance_types = ["t3.medium"]
-# node_ami_type       = null
+# EKS node architecture: x86_64 (t3.medium, default) or arm64 (t4g.medium).
+# Prefer the GitHub variable DEV_NODE_ARCHITECTURE; a value here wins over it.
+# node_architecture = "x86_64"
+#
+# Optional overrides of what node_architecture picks; must match it.
+# node_instance_types = ["t3.large"]
+# node_ami_type       = "AL2023_x86_64_STANDARD"
