@@ -30,6 +30,11 @@ on:
         required: false
         default: ""
         type: string
+      allow_migrate:
+        description: "Allow replacing the EKS node groups (node architecture switch, t4g <-> t3, DEV_/PROD_NODE_ARCHITECTURE), in any migration_mode. Downtime while nodes are replaced; everything else stays guarded"
+        required: false
+        default: false
+        type: boolean
       existing_resources:
         description: "Resources already in AWS but not in state. adopt-safe: reuse those Terraform can fully manage, stop on the rest. replace-unsafe: also delete the rest (IAM roles with unknown policies) so this apply recreates them"
         required: false
@@ -77,6 +82,7 @@ jobs:
       # Migration control: plan-guard.sh, canary-precheck.sh, the listener weight.
       MIGRATION_MODE: ${{ inputs.migration_mode || 'safe' }}
       ALLOW_REPLACE: ${{ inputs.allow_replace }}
+      ALLOW_MIGRATE: ${{ inputs.allow_migrate && 'true' || 'false' }}
       EXISTING_RESOURCES: ${{ inputs.existing_resources || 'adopt-safe' }}
       API_CANARY_IMAGE: ${{ inputs.api_canary_image }}
       API_CANARY_WEIGHT: ${{ inputs.api_canary_weight || 'keep' }}
