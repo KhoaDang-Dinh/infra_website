@@ -13,6 +13,9 @@
 #   ALLOW_REPLACE   addresses, separated by spaces, commas or newlines, exactly
 #                   as this script prints them (e.g.
 #                   module.environment.module.edge.aws_lb_target_group.api_pods)
+#   ALLOW_MIGRATE   true: also allow deleting or replacing EKS node groups, in
+#                   any mode (a CPU architecture switch, t4g <-> t3, replaces
+#                   them). Every other protected resource stays guarded.
 #
 # Every delete and replace goes to the step summary, protected or not.
 set -euo pipefail
@@ -34,6 +37,15 @@ PROTECTED='[
   "aws_vpc", "aws_subnet"
 ]'
 
+# Resource types ALLOW_MIGRATE lets through: the nodes are replaced, the
+# cluster, its endpoint and the workloads' state are not.
+MIGRATABLE='["aws_eks_node_group"]'
+case "${ALLOW_MIGRATE:-false}" in
+  true) ALLOW_MIGRATE=true ;;
+  false | "") ALLOW_MIGRATE=false ;;
+  *) echo "::error::ALLOW_MIGRATE must be true or false. Got: $ALLOW_MIGRATE"; exit 1 ;;
+esac
+
 ALLOWED_JSON="$(tr ', ' '\n\n' <<<"${ALLOW_REPLACE:-}" | sed '/^$/d' | jq -R . | jq -s .)"
 if [ "$MODE" = allow-replace ] && [ "$ALLOWED_JSON" = "[]" ]; then
   echo "::error::migration_mode allow-replace needs allow_replace: the addresses that may be deleted or replaced."
@@ -43,13 +55,16 @@ fi
 PLAN_JSON="$(terraform show -json "$PLAN")"
 
 # address, action, protected, allowed (TSV), for every delete and replace.
-ROWS="$(jq -r --argjson protected "$PROTECTED" --argjson allowed "$ALLOWED_JSON" '
+ROWS="$(jq -r --argjson protected "$PROTECTED" --argjson allowed "$ALLOWED_JSON" \
+  --argjson migratable "$MIGRATABLE" --argjson migrate "$ALLOW_MIGRATE" '
   .resource_changes[]?
   | select(.mode == "managed" and (.change.actions | index("delete")))
   | [ .address,
       (if (.change.actions | length) > 1 then "replace" else "delete" end),
       (if (.type as $t | $protected | index($t)) then "yes" else "no" end),
-      (if (.address as $a | $allowed | index($a)) then "yes" else "no" end) ]
+      (if (.address as $a | $allowed | index($a)) then "yes"
+       elif $migrate and (.type as $t | $migratable | index($t)) then "yes (allow_migrate)"
+       else "no" end) ]
   | @tsv' <<<"$PLAN_JSON")"
 
 COUNTS="$(jq -r '[.resource_changes[]? | select(.mode == "managed") | .change.actions] as $a
@@ -58,7 +73,7 @@ COUNTS="$(jq -r '[.resource_changes[]? | select(.mode == "managed") | .change.ac
 BLOCKED="$(awk -F'\t' '$3 == "yes" && $4 == "no" { print $1 " (" $2 ")" }' <<<"$ROWS")"
 
 {
-  echo "## Migration guard ($MODE)"
+  echo "## Migration guard ($MODE$([ "$ALLOW_MIGRATE" = true ] && echo ", allow_migrate"))"
   echo
   echo "Plan: $COUNTS."
   echo
@@ -72,7 +87,7 @@ BLOCKED="$(awk -F'\t' '$3 == "yes" && $4 == "no" { print $1 " (" $2 ")" }' <<<"$
   echo
 } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo "Plan: $COUNTS."
-[ -z "$ROWS" ] || awk -F'\t' '{ print "  " $2 ": " $1 (($3 == "yes") ? "  [protected" (($4 == "yes") ? ", allowed]" : "]") : "") }' <<<"$ROWS"
+[ -z "$ROWS" ] || awk -F'\t' '{ print "  " $2 ": " $1 (($3 == "yes") ? "  [protected" (($4 == "no") ? "]" : (($4 == "yes") ? ", allowed]" : ", allowed by allow_migrate]")) : "") }' <<<"$ROWS"
 
 # Allowed addresses the plan does not touch: probably a typo.
 UNUSED="$(jq -r --argjson allowed "$ALLOWED_JSON" '
@@ -92,5 +107,11 @@ if [ "$MODE" = plan-only ]; then
   echo "::warning title=Migration guard::An apply in safe mode would refuse this plan. It deletes or replaces: $LIST"
   exit 0
 fi
-echo "::error title=Migration guard::This plan deletes or replaces resources traffic or data depend on: $LIST. Prefer expand, migrate, contract (docs/breaking-changes.md). If this is intended, re-run with migration_mode allow-replace and allow_replace set to those addresses."
+HINT="re-run with migration_mode allow-replace and allow_replace set to those addresses"
+if [ "$ALLOW_MIGRATE" = false ] && jq -e --argjson migratable "$MIGRATABLE" \
+    '[.resource_changes[]? | select(.change.actions | index("delete")) | .type] as $t | $migratable | any(. as $m | $t | index($m))' \
+    <<<"$PLAN_JSON" >/dev/null; then
+  HINT="$HINT; for EKS node groups only (a node architecture switch), allow_migrate is enough"
+fi
+echo "::error title=Migration guard::This plan deletes or replaces resources traffic or data depend on: $LIST. Prefer expand, migrate, contract (docs/breaking-changes.md). If this is intended, $HINT."
 exit 1

@@ -8,6 +8,7 @@ name: Script tests
 #     stubbed kubectl and aws (.github/scripts/deploy/tests/argocd-bootstrap),
 #   - which AI_* flags the API gets per environment (deploy/tests/ai-settings),
 #   - the state address helpers (terraform/tests/state-lib),
+#   - the migration guard and allow_migrate (terraform/tests/plan-guard),
 #   - reuse of resources that exist outside state (terraform/tests/adopt-existing),
 #   - the canary-abort Lambda's unit tests,
 #   - the release reporter's unit tests (deploy/k8s/base/release-report.py).
@@ -62,6 +63,9 @@ jobs:
 
       - name: State address helper tests
         run: .github/scripts/terraform/tests/state-lib/run.sh
+
+      - name: Migration guard tests
+        run: .github/scripts/terraform/tests/plan-guard/run.sh
 
       - name: Release reporter tests
         working-directory: .github/scripts/deploy/tests/release-report

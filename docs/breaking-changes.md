@@ -204,7 +204,7 @@ release as the code that depends on it.
 
 ## Migration controls on Apply infrastructure
 
-Five optional inputs on **Apply infrastructure**, for dev and prod alike:
+Six optional inputs on **Apply infrastructure**, for dev and prod alike:
 
 | Input | Values | What it does |
 |---|---|---|
@@ -212,6 +212,7 @@ Five optional inputs on **Apply infrastructure**, for dev and prod alike:
 | | `plan-only` | Plan, guard report and cost estimate only. Nothing is applied, the pre-apply migrations (which change AWS) are skipped, and the argocd job does not run. Use it before every risky prod change. |
 | | `allow-replace` | Like `safe`, but the addresses in `allow_replace` may be deleted or replaced. Any other protected one still fails the run. |
 | `allow_replace` | addresses, comma separated | Exactly as the guard prints them, e.g. `module.environment.module.edge.aws_lb_target_group.api_pods`. An address the plan does not touch gets a warning. |
+| `allow_migrate` | `false` (default), `true` | EKS node groups may be deleted or replaced, in any `migration_mode`, without listing them in `allow_replace`. For a node architecture switch (`DEV_/PROD_NODE_ARCHITECTURE`, t4g <-> t3), which replaces every node group: expect downtime until the new nodes are ready. Every other protected resource stays guarded. |
 | `existing_resources` | `adopt-safe` (default) | Before the plan, `.github/scripts/terraform/adopt-existing.sh` looks up every resource the plan would create in AWS. One that already exists (left by an interrupted apply or a lost state, a log group kept by a destroy, something made in the console) is **reused** through an import block in this plan when Terraform can then manage all of it: the plan shows it as imported and updates it to the configuration in place. One that cannot be reused that way stops the run, listed in the summary: an IAM role with policies the configuration does not define, a bucket name another account owns. AWS lookup errors stop the run too, never read as "absent". |
 | | `replace-unsafe` | Like `adopt-safe`, but unsafe IAM roles are deleted first (policies detached, then the role), so this apply creates them as configured. Anything it cannot delete still stops the run. Plan-only never deletes. |
 | `api_canary_image` | a backend tag (dev: `dev-<sha>` or `master-<sha>`) | Manual mode only: deploys one canary API pod with that image next to the stable pods. Only allowed with weight 0. Empty keeps the current canary. Refused in prod, whose canary follows the latest release (below). |
