@@ -50,25 +50,27 @@ Dev and prod have separate VPCs, EKS clusters, frontend buckets, data buckets, D
 
 ### EKS instance types
 
-Dev and prod default to `t4g.medium` (Graviton) and the
-`AL2023_ARM_64_STANDARD` EKS AMI. Override `node_instance_types` in
-`<TF_CONFIG_S3_URI>/dev.tfvars` or `<TF_CONFIG_S3_URI>/prod.tfvars`
-for the environment you want to change. All types within a node group
-must use the same architecture. For x86_64, also override `node_ami_type`.
+Dev and prod run `t3.medium` (x86_64) with the `AL2023_x86_64_STANDARD`
+EKS AMI by default, because the Axoview images are amd64-only for now.
 
-To keep existing x86_64 capacity while the Axoview images are amd64-only:
+To switch an environment to Graviton (`t4g.medium`,
+`AL2023_ARM_64_STANDARD`), set the GitHub repository variable
+`DEV_NODE_ARCHITECTURE` or `PROD_NODE_ARCHITECTURE` to `arm64` (anything
+else, or unset, means `x86_64`). It reaches Terraform as
+`TF_VAR_node_architecture`; `node_architecture` in
+`<TF_CONFIG_S3_URI>/<env>.tfvars` wins over it.
 
-```hcl
-node_instance_types = ["t3.medium"]
-node_ami_type       = null # Keep the EKS default AMI selection used by existing nodes.
-```
+`node_instance_types` and `node_ami_type` in the tfvars file override what
+the architecture picks. The cluster module refuses a plan whose instance
+types and AMI type do not share one architecture.
 
-Before switching an existing environment to Graviton, verify that the
-deployed Axoview images and Kubernetes workloads support `linux/arm64`.
-A switch replaces the affected EKS node groups. Use **Apply infrastructure**
-with `migration_mode=plan-only` to review the replacements before authorizing
-them through the existing migration guard. Plan for possible downtime during
-the node group replacement.
+Before switching an existing environment, verify that every deployed
+Axoview image and Kubernetes workload supports the target architecture
+(`linux/arm64` or `linux/amd64`). A switch replaces the EKS node groups
+(`module.environment.module.cluster.aws_eks_node_group.this`, and
+`zone_reserve` in prod). Run **Apply infrastructure** with
+`migration_mode=plan-only` to review it, then `allow-replace` with those
+addresses. Expect downtime while the node groups are replaced.
 
 ## Immutable release model
 
